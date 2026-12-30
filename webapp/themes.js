@@ -15,6 +15,24 @@ export const hexColor=values=>'#'+values.map(v=>evenRound(Math.min(1,Math.max(0,
 const mix=(a,b,t)=>hexColor(rgb(a).map((v,i)=>v*(1-t)+rgb(b)[i]*t));
 const luminance=c=>rgb(c).reduce((n,v,i)=>n+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4),0);
 export const contrast=(a,b)=>(Math.max(luminance(a),luminance(b))+.05)/(Math.min(luminance(a),luminance(b))+.05);
+export function accentInk(accent,background) {
+  const end=luminance(background)<.179?'#ffffff':'#000000';
+  for(let step=0;step<10;step++) {
+    const ink=mix(accent,end,step/10);
+    if(contrast(ink,background)>=4.5)return ink;
+  }
+  return end;
+}
+export const lightView=view=>luminance(hexColor(view.background))>=.179;
+// Same RGB rows as theme_preferences.finish_matrix, for WebGL and SVG.
+export function finishMatrix({accent},view) {
+  const light=lightView(view);
+  if(!light&&accent===THEME_CATALOG.palettes.dark.ratiolab.colors.accent)return [[1,0,0],[0,1,0],[0,0,1]];
+  const driver=rgb(accentInk(accent,hexColor(view.background)));
+  const steel=rgb(accent).map(c=>(light ? .51 : .83)+.17*c);
+  const mint=THEME_CATALOG.matte[0][1];
+  return steel.map((s,i)=>[-1.25,2.5,-1.25].map((weight,j)=>(i===j?s:0)+(driver[i]-s*mint[i])*weight));
+}
 function related(p) {
   const {accent:a,text:t,surface:s}=p;
   return {...p,on_accent:contrast('#000000',a)>=contrast('#ffffff',a)?'#000000':'#ffffff',focus:mix(a,t,.2),

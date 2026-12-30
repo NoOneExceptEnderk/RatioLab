@@ -50,7 +50,7 @@ def export(design, config, target, png):
             'model.stl and model.stl-parts/: unchanged shared sampled geometry. Select mm when importing STL.\n'
             'profiles/ and profiles.json: local plane contours, holes, placement and section classification.\n'
             'Helical/deformed sections are NOT an extrusion profile or a manufacturing development.\n'
-            'model.config.json: compatible solidcraft-riduttori/1 parameters.\n'
+            f'model.config.json: {config.get("format", "solidcraft-riduttori/1")} source project.\n'
             'model.script.json and assets/: existing native-sketch/faceted-STEP SolidCraft command path.\n'
             'To replay the CAD script, open a terminal IN THIS PACKAGE DIRECTORY and run:\n'
             '  solidcraft-cli run model.script.json --out replay.step\n'

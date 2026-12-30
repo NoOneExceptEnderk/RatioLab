@@ -13,9 +13,9 @@ zero profile shift and a 45° normal ramp angle.
 ## Set a treatment
 
 1. Choose a supported model and open **Dimensions**.
-2. Expand the component's **tooth tips** group. In the browser, first expand
-   **All model parameters**. Labels follow the selected interface language;
-   the Italian group ends with **testa dei denti**.
+2. Select the component's **tooth tips** heading to expand it.
+   **+** opens the group and **−** closes it. You can keep several
+   groups open to compare values. In Italian, look for **testa dei denti**.
 3. Enter **Topping removal** and/or **Semitopping height** in mm. Both default
    to zero. Set **Semitopping angle** when using a nonzero height; its default
    is 45°.

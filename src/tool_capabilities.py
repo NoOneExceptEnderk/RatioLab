@@ -18,15 +18,29 @@ def backlash_supported(design):
                 and not design.analysis['meshes'][0].get('internal'))
 
 
+def search_restriction(family, variant, chain=False):
+    from geometry import catalog_variants
+    if chain:
+        return 'Find Combinations does not support ordered stage chains.'
+    if variant == 'mixed':
+        return 'Find Combinations does not support Mixed multistage trains.'
+    if variant and family in ('planetary', 'parallel') and variant not in catalog_variants(family):
+        return 'Find combinations requires a single stage.'
+    return None
+
+
 def capabilities(design):
     from combination_search import FAMILIES
     from backlash_solver import adjustment_limits
     ready = design is not None
+    restriction = search_restriction(design.family, design.values.get('variant'), design.stages is not None) if ready else None
+    searchable = ready and design.family in FAMILIES and not restriction
+    search_reason = restriction or ('Compare finite combinations for ratio and size.' if searchable else
+                                    'Choose a supported reducer with a single input/output ratio.')
     gauges = gauge_components(design)
     return {
         'components': dict(available=ready, reason='Select, isolate, measure and export components.' if ready else 'Generate a valid model first.'),
-        'search': dict(available=ready and design.family in FAMILIES,
-                       reason='Compare finite combinations for ratio and size.' if ready and design.family in FAMILIES else 'Choose a supported reducer with a single input/output ratio.'),
+        'search': dict(available=searchable, reason=search_reason),
         'interference': dict(available=ready, reason='Inspect sampled component clearances over motion.' if ready else 'Generate a valid model first.'),
         'metrology': dict(available=bool(gauges), components=gauges,
                           reason='Theoretical gauge dimensions and usable tooth spans.' if gauges else 'Requires a generated external or internal spur involute component.'),

@@ -25,7 +25,10 @@ class ToolWorkspaceTests(unittest.TestCase):
         cls.env=patch.dict(os.environ,dict(XDG_CONFIG_HOME=str(root/'config'),XDG_DATA_HOME=str(root/'data'),APPDATA=str(root/'roaming'),LOCALAPPDATA=str(root/'local')))
         cls.env.start()
         cls.app=module.ReducerApp();cls.app.set_application_id(f'local.ratiolab.tools.p{os.getpid()}')
-        cls.app.set_flags(Gio.ApplicationFlags.NON_UNIQUE);cls.app.register(None);cls.app.activate();pump(.15)
+        cls.app.set_flags(Gio.ApplicationFlags.NON_UNIQUE);cls.app.register(None);cls.app.activate()
+        # Finish the initial allocation before remapping at the compact size.
+        from ratiolab_checks import _wait_for_frame
+        _wait_for_frame(cls.app.canvas, GLib.MainContext.default())
 
     @classmethod
     def tearDownClass(cls):
@@ -49,10 +52,10 @@ class ToolWorkspaceTests(unittest.TestCase):
         a.win.set_visible(False);a.win.set_default_size(*self.window_limit);a.win.present();pump(.15)
         # Some window managers automatically maximize large newly mapped windows.
         a.win.unmaximize()
-        self.assertTrue(wait_until(lambda:not a.win.is_maximized(),2))
-        pump(.15)
-        self.assertLessEqual(a.win.get_width(),self.window_limit[0],self.layout_budget())
-        self.assertLessEqual(a.win.get_height(),self.window_limit[1],self.layout_budget())
+        self.wait_for(lambda: a.win.get_mapped() and not a.win.is_maximized()
+                      and 0 < a.win.get_width() <= self.window_limit[0]
+                      and 0 < a.win.get_height() <= self.window_limit[1], seconds=10)
+        self.next_frame()
 
     def layout_budget(self):
         a=self.app
@@ -232,7 +235,7 @@ class ToolWorkspaceTests(unittest.TestCase):
         self.assertTrue(a.export_confirm.get_sensitive())
         with patch.object(c, 'export') as selected:
             a.export_confirm.emit('clicked')
-            selected.assert_called_once_with('step')
+            selected.assert_called_once_with('step', phase_marks='none')
         a.export_scope.set_selected(0);a.update_export_scope()
         self.assertIn('All 4',a.export_count.get_text())
         c.select(());a.export_scope.set_selected(1);a.update_export_scope()
@@ -261,7 +264,7 @@ class ToolWorkspaceTests(unittest.TestCase):
             with self.subTest(scale=scale):
                 a.text_size.set_selected(scale)
                 for controller in (a.components,a.combination_search,a.interference,a.backlash,a.gear_measurement):
-                    controller.open();pump(.1)
+                    controller.open();self.next_frame()
                     self.assertLessEqual(a.win.get_width(),self.window_limit[0],self.layout_budget())
                     self.assertLessEqual(a.win.get_height(),self.window_limit[1],self.layout_budget())
                     self.assertGreater(a.canvas.get_width(),250)
@@ -281,7 +284,13 @@ class ToolWorkspaceTests(unittest.TestCase):
                     else:
                         # The primary command stays pinned outside the scrolling form.
                         self.assertFalse(target.is_ancestor(panel.scroll))
-                    self.assertTrue(target.grab_focus());pump(.08)
+                    self.assertTrue(target.grab_focus())
+                    # The dock may scroll the target into view after paint.
+                    def focused_in_window():
+                        ok,rect=target.compute_bounds(a.win)
+                        return (ok and target.is_focus() and rect.get_y()>=0 and
+                                rect.get_y()+rect.get_height()<=a.win.get_height())
+                    self.wait_for(focused_in_window)
                     ok,bounds=target.compute_bounds(a.win)
                     self.assertTrue(ok);self.assertGreaterEqual(bounds.get_y(),0)
                     self.assertLessEqual(bounds.get_y()+bounds.get_height(),a.win.get_height())
@@ -326,7 +335,8 @@ class ToolWorkspaceTests(unittest.TestCase):
         self.assertEqual(a.components.selected,(0,))
 
     def test_restore_then_close_same_frame_keeps_normal_reopen_width(self):
-        a=self.app;a.components.open();a.viewport_paned.set_position(450);pump(.05)
+        a=self.app;a.components.open();a.viewport_paned.set_position(450);self.next_frame()
+        self.assertGreater(a.tools.box.get_width(),0)
         normal=a.tools.box.get_width();a.tools.expand_button.emit('clicked')
         self.wait_for(lambda:a.tools.box.get_width()>=a.win.get_width()-32)
         self.assertGreater(a.tools.box.get_width(),normal)
@@ -334,7 +344,7 @@ class ToolWorkspaceTests(unittest.TestCase):
         self.assertFalse(a.tools.expanded);self.assertIsNone(a.components.window)
         self.assertEqual(a.tools.last_width,normal)
         self.wait_for(lambda:not a.tools.restoring)
-        a.components.open();pump(.08)
+        a.components.open();self.next_frame()
         self.assertAlmostEqual(a.tools.box.get_width(),normal,delta=2)
         self.assertTrue(a.parameter_panel.get_visible());self.assertTrue(a.preview_overlay.get_visible())
 
@@ -375,7 +385,19 @@ class ToolWorkspaceTests(unittest.TestCase):
                                 controller.select((0,));target=controller.export_buttons[0]
                             else:
                                 self.assert_reachable(controller.cancel_button);target=controller.run_button
-                            self.assertTrue(target.grab_focus());pump(.04);self.assert_reachable(target)
+                            self.assertTrue(target.grab_focus())
+                            # The new selection first allocates its nominal dimensions.
+                            # The dock then scrolls after paint; the next frame applies it.
+                            self.next_frame()
+                            self.next_frame()
+                            self.assertTrue(target.is_focus())
+                            self.assert_reachable(target)
+                            if controller is a.components:
+                                viewport = controller.window.scroll
+                                ok, rect = target.compute_bounds(viewport)
+                                self.assertTrue(ok)
+                                self.assertGreaterEqual(rect.get_y(), 0)
+                                self.assertLessEqual(rect.get_y() + rect.get_height(), viewport.get_height())
                         finally:
                             a.tools.restore_workspace();self.wait_for(lambda:not a.tools.restoring)
         a.text_size.set_selected(0)
@@ -437,13 +459,21 @@ class ToolWorkspaceTests(unittest.TestCase):
         self.assertEqual((a.canvas.yaw,a.canvas.tilt),(0,0))
         self.assertTrue(keys.emit('key-pressed',Gdk.KEY_Home,0,Gdk.ModifierType(0)))
         # Display and Tools still control their actual mutually exclusive overlays.
-        a.view_menu.emit('clicked');pump(.05)
+        a.view_menu.emit('clicked');self.next_frame()
         self.assertTrue(a.view_panel.get_visible());self.assertTrue(a.view_menu.get_active())
         self.assertIs(a.view_panel.get_parent(),a.preview_overlay)
         self.assertTrue(a.view_panel.has_css_class('tool-dock'))
         ok,view=a.view_menu.compute_bounds(a.preview_overlay);self.assertTrue(ok)
         ok,panel=a.view_panel.compute_bounds(a.preview_overlay);self.assertTrue(ok)
-        self.assertEqual(round(panel.get_y()-view.get_y()-view.get_height()),6)
+        anchor = round(view.get_y()+view.get_height())
+        bottom = round(panel.get_y()+panel.get_height())
+        if anchor+6+panel.get_height() <= a.preview_overlay.get_height()-4:
+            self.assertEqual(round(panel.get_y()-view.get_y()-view.get_height()),6)
+        else:
+            # Short previews lift the panel to keep its controls reachable.
+            self.assertLess(round(panel.get_y()),anchor+6)
+            self.assertGreaterEqual(round(panel.get_y()),54)
+            self.assertEqual(bottom,a.preview_overlay.get_height()-4)
         self.assertEqual(round(panel.get_x()+panel.get_width()-view.get_x()-view.get_width()),0)
         self.assertLessEqual(panel.get_y()+panel.get_height(),a.preview_overlay.get_height())
         self.assertTrue(a.pick_mode.get_mapped());self.assertTrue(a.explode_slider.get_mapped())
@@ -530,7 +560,7 @@ class ToolWorkspaceTests(unittest.TestCase):
         width,height=a.canvas.get_width(),a.canvas.get_height()
         raw=a.inputs['module'].get_text()
         for controller in (a.components,a.combination_search,a.interference,a.gear_measurement,a.backlash):
-            controller.open();pump(.08)
+            controller.open();self.next_frame()
             self.assertIs(controller.window.get_parent(),a.tools.stack)
             self.assertTrue(a.tools.box.get_visible())
             self.assertEqual((a.canvas.get_width(),a.canvas.get_height()),(width,height))

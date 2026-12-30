@@ -78,7 +78,7 @@ class HeaderLayoutTests(unittest.TestCase):
             for j in range(section.get_n_items()):
                 commands.append(section.get_item_attribute_value(j,Gio.MENU_ATTRIBUTE_ACTION,None).get_string())
         self.assertEqual(commands,['app.new','app.open','app.recent','app.save','app.save-as',
-                                   'app.reset-defaults','app.undo-reset','app.updates'])
+                                   'app.close','app.reset-defaults','app.undo-reset','app.updates'])
         self.assertEqual(a.get_accels_for_action('app.save'),a.keyboard.config['bindings']['save'])
         a.file_menu.popup();self.assertTrue(wait_until(popup.get_mapped))
         a.lookup_action('save').activate(None);self.assertEqual(calls,[a]);popup.popdown()
@@ -96,7 +96,8 @@ class HeaderLayoutTests(unittest.TestCase):
 
     def test_translated_header_and_native_menu_with_large_text_and_long_name(self):
         a=self.ready();before=deepcopy(a.project_snapshot());scene=a.canvas.scene;token=a.document.token
-        a.project_title.set_text('A very long project filename that should ellipsize without moving RatioLab')
+        a.document.path = self.root / 'A very long project filename that should ellipsize without moving RatioLab.json'
+        a.update_project_caption()
         for language in ('en','it','fr','ta'):
             a.language.change(language)
             for mode in (0,1):
@@ -126,7 +127,7 @@ class HeaderLayoutTests(unittest.TestCase):
         controller.release=select_release([release('v0.2.5')], current='0.2.4', channel='stable')
         controller.refresh()
         self.assertTrue(wait_until(button.get_mapped))
-        self.assertTrue(wait_until(lambda:controller.badge_label.get_text()=='Aggiorna a 0.2.5'))
+        self.assertTrue(wait_until(lambda:controller.badge_label.get_text()=='Aggiorna a v0.2.5'))
         self.assertIsNone(controller.window)
         for mode, theme in enumerate(('dark', 'light')):
             a.theme_selector.set_selected(mode);pump(.15)

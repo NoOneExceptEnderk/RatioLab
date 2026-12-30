@@ -41,9 +41,18 @@ def clear(box):
         box.remove(child)
 
 
-def items(design):
+def items(design, stage=None):
     """Present existing calculation values; do not introduce a second solver."""
     a, v = design.analysis, design.values
+    family, metrics = design.family, design.metrics
+    if stage is not None:
+        row = a['kinematics']['stage_results'][stage]
+        child = a['stage_parameters'][stage]
+        family, v = child['family'], child['values']
+        summary = child.get('summary', child.get('geometry', {}))
+        metrics = summary.get('metrics', ())
+        a = dict(summary, signed_ratio=row['signed_ratio'], input={'rpm': row['input_rpm']},
+                 output={'rpm': row['output_rpm']})
     if design.family == 'rack':
         q=a['rack'];return [('Travel per revolution',f"{q['travel_per_revolution_mm']:.4f}",'mm/rev','Pinion rotation → rack translation'),
             ('Linear speed',f"{a['linear_output']['velocity_mm_s']:+.4f}",'mm/s','Along world +X'),
@@ -69,20 +78,36 @@ def items(design):
               ('Output speed', f'{output["rpm"]:.2f}', 'rpm',
                f'At {a["input"]["rpm"]:g} rpm input')]
     # Housing envelopes are already calculated by the assembly generators.
-    match = re.search(r'housing (?:diameter |Ø )([0-9.]+) mm', ' · '.join(design.metrics), re.I)
-    if design.family == 'bevel':
+    match = re.search(r'housing (?:diameter |Ø )([0-9.]+) mm', ' · '.join(metrics), re.I)
+    if design.family == 'stage_chain':
+        result[0] = ('Total ratio' if stage is None else 'Local ratio', ratio_value, ratio_unit,
+                     'Signs about local shaft axes')
+        rpm = output['rpm']
+        result[1] = ('Total output speed' if stage is None else 'Local output speed',
+                     f'{rpm:+.2f}' if not rpm or .005 <= abs(rpm) < 1e7 else f'{rpm:+.2e}',
+                     'rpm', f"At {a['input']['rpm']:+.6g} rpm input")
+    if family == 'stage_chain':
+        result.append(('Stages', str(len(design.stages)), '', 'From input to output'))
+    elif family == 'planetary' and v.get('variant') == 'mixed':
+        result.append(('Stages', str(int(v['stage_count'])), '', 'From input to output'))
+    elif family == 'bevel':
         q=a['bevel_pair']
-        result[0]=('Effective ratio', ratio_value, ratio_unit, 'Signs about pinion +X and wheel +Z')
+        if stage is None:
+            result[0]=(result[0][0], ratio_value, ratio_unit, 'Signs about pinion +X and wheel +Z')
         result.append(('Pitch cone angles', f'{q["pinion_pitch_angle_deg"]:.3f} / {q["wheel_pitch_angle_deg"]:.3f}', '°', 'Shaft angle 90°'))
-    elif design.family == 'face':
-        q=a['face_gear'];result[0]=('Effective ratio',ratio_value,ratio_unit,'Signs about pinion +X and face wheel +Z')
+    elif family == 'face':
+        if stage is None:
+            result[0]=(result[0][0],ratio_value,ratio_unit,'Signs about pinion +X and face wheel +Z')
         result.append(('Tooth-band width',f"{v['width']:g}",'mm','Along pinion shaft · shaft angle 90°'))
         if v['offset']:
-            result[-1]=('Shaft offset',f"{v['offset']:+g}",'mm','Skew axes · directions 90°')
-    elif design.family == 'hypoid':
-        result[0]=('Effective ratio', ratio_value, ratio_unit, 'Signs about offset pinion +X and wheel +Z')
-        result.append(('Shaft offset',f'{v["offset"]:+g}','mm','90° shaft directions · offset along world Y'))
-    elif design.family == 'cycloidal':
+            result[-1]=('Shaft offset',f"{v['offset']:+g}",'mm',
+                        'Skew axes · directions 90°' if stage is None else '90° shaft directions · offset along local Y')
+    elif family == 'hypoid':
+        if stage is None:
+            result[0]=(result[0][0], ratio_value, ratio_unit, 'Signs about offset pinion +X and wheel +Z')
+        result.append(('Shaft offset',f'{v["offset"]:+g}','mm',
+                       '90° shaft directions · offset along world Y' if stage is None else '90° shaft directions · offset along local Y'))
+    elif family == 'cycloidal' and 'ring_rollers' in a:
         result.append(('Ring carrier diameter', f'{a["ring_rollers"]["carrier_diameter_mm"]:.3f}', 'mm', ''))
     elif match:
         result.append(('Housing diameter', match.group(1), 'mm',
@@ -92,15 +117,20 @@ def items(design):
         result.append(('Stage distances', distances, 'mm', 'Stage 1 / 2' + (' / 3' if len(a['meshes']) == 3 else '')))
     elif 'center_distance_mm' in a:
         result.append(('Centre distance', f'{a["center_distance_mm"]:.3f}', 'mm', 'Axis spacing'))
-    elif a.get('meshes'):
+    elif a.get('meshes') and 'center_distance_mm' in a['meshes'][0]:
         result.append(('Centre distance', f'{a["meshes"][0]["center_distance_mm"]:.3f}', 'mm', 'Axis spacing'))
+    elif stage is not None and 'cup_length' not in v:
+        result.append(('Module', f"{v['module']:g}", 'mm', '') if 'module' in v else
+                      ('Components', str(len(design.analysis['stage_chain']['stages'][stage]['part_indices'])), '', ''))
     else:
         result.append(('Flexible body length', f'{v["cup_length"]:g}', 'mm', 'Prescribed flexible-body geometry'))
     return result
 
 
 def update(app, design):
-    results = items(design)
+    ui = getattr(app, 'stage_ui', None)
+    stage = ui.active if design.family == 'stage_chain' and ui and not ui.overview else None
+    results = items(design, stage)
     # Retain widgets and selection/focus during live speed changes. Rebuild
     # only when the kind of result changes (family, arrangement or units).
     shape = [(title, unit, bool(detail)) for title, _, unit, detail in results]

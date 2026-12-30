@@ -58,6 +58,11 @@ fn part_bytes(p: &Part) -> usize {
         + p.frame.capacity() * 24
         + p.mesh.iter().map(|f| loops_bytes(f)).sum::<usize>()
         + p.mesh.capacity() * std::mem::size_of::<Face>()
+        + p.end_recess.as_ref().map_or(0, |recess| {
+            loops_bytes(&recess.mouths)
+                + recess.faces.capacity() * std::mem::size_of::<Face>()
+                + recess.faces.iter().map(|f| loops_bytes(f)).sum::<usize>()
+        })
         + p.stations.capacity() * std::mem::size_of::<crate::solid::Station>()
         + p.stations
             .iter()

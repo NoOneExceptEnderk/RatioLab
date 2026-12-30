@@ -11,11 +11,12 @@ import unittest
 from unittest.mock import patch
 import gi
 gi.require_version('Gtk', '4.0')
-from gi.repository import Gtk, Gdk
+from gi.repository import Gtk, Gdk, GLib
 import app_paths
 import keyboard_shortcuts as keys
 import test_workspace_theme_preferences as fixtures
-from test_interference_gui import pump, wait_until
+from test_interference_gui import wait_until
+from ui_language import catalog
 
 
 class ShortcutGuiTests(unittest.TestCase):
@@ -23,6 +24,54 @@ class ShortcutGuiTests(unittest.TestCase):
     setUp = fixtures.WorkspaceThemePreferencesTests.setUp
     close_apps = fixtures.WorkspaceThemePreferencesTests.close_apps
     launch = fixtures.WorkspaceThemePreferencesTests.launch
+
+    def test_view_names_in_settings_recorder_and_conflicts_are_camera_commands(self):
+        app = self.launch()
+        panel = app.settings
+        panel.present()
+        for command, title in [('front', 'Front view'), ('back', 'Rear view'),
+                               ('left', 'Left view'), ('right', 'Right view'),
+                               ('top', 'Top view'), ('bottom', 'Bottom view')]:
+            with self.subTest(view=command):
+                row = panel.shortcut_containers['view-' + command]
+                self.assertEqual(row.get_first_child().get_text(), title)
+
+        before = deepcopy(app.keyboard.config)
+        panel.edit_shortcut('view-front')
+        recorder = panel.capture
+        recorder.key_pressed(None, Gdk.KEY_2, 0, Gdk.ModifierType(0))
+        recorder.apply_button.emit('clicked')
+        for code in ('en', 'it', 'zh-CN', 'en'):
+            app.language.choices[code].set_active(True)
+            messages = catalog()['translations'][code]
+            with self.subTest(language=code):
+                self.assertEqual(app.cad_back_button.get_child().get_text(), messages['Back'])
+                self.assertEqual(recorder.widget.get_first_child().get_text(), messages['Front view'])
+                self.assertTrue(recorder.error.get_visible())
+                conflict = messages['This shortcut conflicts with {message0}.']
+                self.assertEqual(recorder.error.get_text(),
+                                 conflict.format(message0=messages.get('Rear view', 'Rear view')))
+                self.assertEqual(app.keyboard.config, before)
+        recorder.close()
+
+    def test_shortcut_tooltip_and_recorder_keep_physical_keys_on_language_change(self):
+        app = self.launch()
+        panel = app.settings
+        panel.present()
+        button = panel.shortcut_buttons['view-iso']
+        for key in (Gdk.KEY_Home, Gdk.KEY_End):
+            app.keyboard.assign('view-iso', [Gdk.keyval_name(key)])
+            text = Gtk.accelerator_get_label(key, Gdk.ModifierType(0))
+            panel.edit_shortcut('view-iso')
+            for code in ('en', 'it', 'zh-CN', 'en'):
+                panel.language.set_selected(panel.language_codes.index(code))
+                app.language.refresh()
+                with self.subTest(language=code, key=text):
+                    self.assertEqual(panel.capture.preview.get_text(), text)
+                    self.assertEqual(button.get_child().get_text(), text)
+                    heading = catalog()['translations'][code]['Change shortcut']
+                    self.assertEqual(button.get_tooltip_text(), heading + '\n' + text)
+            panel.capture.close()
 
     def test_capture_suspends_commands_and_applies_new_binding_with_restart(self):
         app_paths.save_preferences(custom={'keep': 7})
@@ -108,8 +157,17 @@ for window in a.get_windows():window.destroy()
         self.assertEqual(app.canvas.zoom, 1)
         self.assertEqual((app.canvas.yaw, app.canvas.tilt), (yaw, tilt))
         self.assertFalse(keyboard.pending)
-        keyboard.view_key(Gdk.KEY_v, Gdk.ModifierType(0))
-        pump(1.3)
+        # A long render may span the deadline. Check the scheduled delay
+        # independently, then let GLib dispatch the timeout.
+        started = GLib.get_monotonic_time()
+        self.assertTrue(keyboard.view_key(Gdk.KEY_v, Gdk.ModifierType(0)))
+        scheduled = GLib.get_monotonic_time()
+        timer = GLib.MainContext.default().find_source_by_id(keyboard.timer)
+        self.assertIsNotNone(timer)
+        self.assertGreaterEqual(timer.get_ready_time(), started + 1_200_000 - 1_000)
+        self.assertLessEqual(timer.get_ready_time(), scheduled + 1_200_000)
+        self.assertTrue(wait_until(timer.is_destroyed))
+        self.assertFalse(keyboard.timer)
         self.assertFalse(keyboard.pending)
         self.assertFalse(keyboard.view_key(Gdk.KEY_f, Gdk.ModifierType(0)))
         self.assertFalse(app.navigation_cube.key(None, Gdk.KEY_Home, 0, Gdk.ModifierType(0)))

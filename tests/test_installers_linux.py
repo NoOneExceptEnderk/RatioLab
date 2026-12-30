@@ -9,6 +9,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from types import ModuleType, SimpleNamespace
@@ -67,15 +68,30 @@ class FrozenPathsTests(unittest.TestCase):
             add.assert_called_once()
 
     def test_frozen_launcher_runs_the_executable_without_python_flags(self):
-        executable = '/tmp/RatioLab space/RatioLab'
+        executable = '/tmp/RatioLab-multi word/RatioLab'
         with patch.object(sys, 'frozen', True, create=True), patch.object(sys, 'executable', executable):
             _, text = install_desktop.launcher()
-        self.assertIn('Exec="'+executable+'"\n', text)
-        self.assertNotIn('-m', text)
+        commands = [line for line in text.splitlines() if line.startswith('Exec=')]
+        self.assertEqual(commands, [f'Exec="{executable}" %F'])
+        self.assertIn('MimeType=application/x-ratiolab-project;\n', text)
 
 
 @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux installer lifecycle')
 class LinuxInstallerTests(unittest.TestCase):
+    def test_project_mime(self):
+        data = Path(self.environment['XDG_DATA_HOME'])
+        with patch.dict(os.environ, self.environment), patch.object(install_desktop, 'desktop_directory', return_value=None):
+            install_desktop.main(['--dry-run'])
+            self.assertFalse((data/'mime').exists())
+            install_desktop.main([])
+        xml = (data/'mime/packages'/f'{app_paths.APP_ID}.xml').read_text()
+        self.assertIn('application/x-ratiolab-project', xml)
+        self.assertIn('pattern="*.rtlb"', xml)
+        self.assertNotIn('json', xml)
+        launcher = (data/'applications'/f'{app_paths.APP_ID}.desktop').read_text()
+        self.assertIn(' %F\n', launcher)
+        self.assertNotIn('application/json', launcher)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='ratiolab installer tests ')
         self.addCleanup(self.temporary.cleanup)
@@ -108,6 +124,42 @@ esac
         (self.package/'installed-files.txt').write_text('\n'.join(paths)+'\n')
         return subprocess.run(['sh', str(self.package/'install.sh'), '--yes', '--destination', str(self.destination)],
                               env=self.environment, capture_output=True, text=True, umask=umask)
+
+    def test_user_archive_does_not_inherit_shared_write_access_from_build(self):
+        package = runpy.run_path(str(ROOT/'scripts/package-linux.py'))
+        self.payload.chmod(0o775)
+        (self.payload/'RatioLab').chmod(0o775)
+        manifest = self.payload/'bundle-manifest.json'
+        manifest.write_text('{}')
+        manifest.chmod(0o664)
+        archive = self.root/'portable.tar'
+        with tarfile.open(archive, 'w') as stream:
+            package['add_tree'](stream, self.payload, 'RatioLab')
+        with tarfile.open(archive) as stream:
+            self.assertEqual(stream.getmember('RatioLab').mode, 0o755)
+            self.assertEqual(stream.getmember('RatioLab/RatioLab').mode, 0o755)
+            self.assertEqual(stream.getmember('RatioLab/bundle-manifest.json').mode, 0o644)
+        self.assertEqual(manifest.stat().st_mode & 0o777, 0o664)
+
+    def test_debian_staging_removes_shared_write_access_without_following_links(self):
+        package = runpy.run_path(str(ROOT/'scripts/package-linux.py'))
+        self.payload.chmod(0o775)
+        (self.payload/'RatioLab').chmod(0o775)
+        (self.payload/'launcher').symlink_to('RatioLab')
+
+        def check_staging(command, *, check):
+            root = Path(command[-2])
+            self.assertTrue((root/'opt/ratiolab/launcher').is_symlink())
+            self.assertTrue(os.access(root/'opt/ratiolab/RatioLab', os.X_OK))
+            for path in root.rglob('*'):
+                if not path.is_symlink():
+                    self.assertFalse(path.stat().st_mode & 0o022, path)
+
+        with patch.object(shutil, 'which', return_value='/usr/bin/dpkg-deb'), \
+                patch.object(subprocess, 'run', side_effect=check_staging) as build:
+            package['make_deb'](self.payload, self.root/'test.deb', '1.0.0', 'amd64', '2.39')
+            build.assert_called_once()
+        self.assertEqual(self.payload.stat().st_mode & 0o777, 0o775)
 
     def test_group_writable_umask_does_not_disable_native_updates(self):
         import update_install

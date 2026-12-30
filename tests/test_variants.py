@@ -16,8 +16,15 @@ class VariantTests(unittest.TestCase):
                     self.assertEqual(d.values['variant'], v)
                     if f in ('planetary', 'cycloidal', 'parallel', 'internal'):
                         self.assertTrue(any((p.role == 'support' for p in d.parts)))
-                    if f in ('planetary', 'cycloidal'):
+                    if f == 'planetary':
                         self.assertTrue(any((p.role == 'housing' for p in d.parts)))
+                    if f == 'cycloidal':
+                        # The ring carries the lobes directly. It belongs to
+                        # the transmission and must remain visible without a housing.
+                        ring, = (p for p in d.parts if p.name == 'Ring_pin_carrier')
+                        self.assertEqual((ring.role, ring.port['member']), ('gear', 'ring'))
+                        self.assertAlmostEqual(2 * circle_info(ring.outer)[2],
+                                               d.analysis['ring_rollers']['carrier_diameter_mm'])
         self.assertEqual(generate('planetary', {'sun': 18}).values['variant'], 'spur')
 
     def test_two_stage_separation_and_ratio(self):

@@ -15,6 +15,29 @@ def snapshot(text='18'):
 
 
 class DocumentTests(unittest.TestCase):
+    def test_completion_only_finishes_the_current_unsaved_edit(self):
+        field = (0, ('planetary', 'sun'))
+        d = Document(snapshot())
+        d.record(snapshot('19'), field, now=1)
+        d.record(snapshot(''), field, now=2)
+        d.record(snapshot('8'), field, now=5, complete_group=True)
+        d.record(snapshot('9'), field, now=5.1)
+        self.assertEqual(d.undo(), snapshot('8'))
+        self.assertEqual(d.undo(), snapshot('19'))
+        self.assertEqual(d.redo(), snapshot('8'))
+        for boundary in ('saved', 'barrier', 'other stage', 'other field'):
+            with self.subTest(boundary=boundary):
+                d = Document(snapshot())
+                d.record(snapshot(''), field, now=0)
+                if boundary == 'saved':
+                    d.mark_saved('/tmp/model.json')
+                if boundary == 'barrier':
+                    d.barrier()
+                target = {'other stage': (1, ('planetary', 'sun')),
+                          'other field': (0, ('planetary', 'ring'))}.get(boundary, field)
+                d.record(snapshot('8'), target, now=2, complete_group=True)
+                self.assertEqual(d.undo(), snapshot(''))
+
     def test_grouping_checkpoint_branch_and_duplicate_callbacks(self):
         d = Document(snapshot())
         d.record(snapshot('1'), 'sun', now=0)

@@ -8,8 +8,10 @@ import json
 import weakref
 import gi
 gi.require_version('Gtk', '4.0')
-from gi.repository import Gtk, Gio, Gdk, Pango, GLib
-CATALOG = {'spur': ('Spur gear', 'A single gear: choose the tooth count, module and bore.'), 'helical': ('Helical gear', 'A single gear with an adjustable helix angle.'), 'double': ('Double helical gear', 'Two opposing helices, joined or separated by a groove.'), 'planetary': ('Planetary gearbox', 'Sun, planets and ring gear. One or two reduction stages.'), 'cycloidal': ('Cycloidal reducer', 'Eccentric discs and rollers, with one or two discs.'), 'harmonic': ('Strain wave reducer', 'A flexible gear with prescribed wave deformation and a generated matching ring.'), 'worm': ('Worm and wheel', 'Perpendicular axes with a wheel generated from the selected ZA or ZI screw.'), 'parallel': ('Parallel shaft reducer', 'One, two or three reduction stages with parallel shafts.'), 'internal': ('Internal gear reducer', 'A pinion inside an internal gear, with fixed axes.')}
+from gi.repository import Gtk, Gio, Gdk, Pango, GLib, GObject
+from language_ui import accessible_label
+from ui_language import translate
+CATALOG = {'spur': ('Spur gear', 'A single gear: choose the tooth count, module and bore.'), 'helical': ('Helical gear', 'A single gear with an adjustable helix angle.'), 'double': ('Double helical gear', 'Two opposing helices, joined or separated by a groove.'), 'planetary': ('Planetary gearbox', 'Sun, planets and ring gear.'), 'cycloidal': ('Cycloidal reducer', 'Eccentric discs and rollers, with one or two discs.'), 'harmonic': ('Strain wave reducer', 'A flexible gear with prescribed wave deformation and a generated matching ring.'), 'worm': ('Worm and wheel', 'Perpendicular axes with a wheel generated from the selected ZA or ZI screw.'), 'parallel': ('Parallel shaft reducer', 'One gear pair on parallel shafts.'), 'internal': ('Internal gear reducer', 'A pinion inside an internal gear, with fixed axes.')}
 ADVANCED = {'pressure', 'backlash', 'profile_shift', 'addendum', 'dedendum', 'clearance', 'assembly_clearance', 'face_addendum', 'output_clearance', 'profile_tolerance', 'wave_clearance', 'wave_factor'}
 CATALOG['differential'] = ('Bevel differential', 'Spherical involute gears: wrist with two inputs or classic carrier input with two side outputs.')
 CATALOG['wolfrom'] = ('Wolfrom / 3K reducer', 'Sun input, first ring fixed, second ring output. Two rigidly joined planet rims.')
@@ -26,9 +28,9 @@ def searchable_dropdown(labels):
     dropdown.set_enable_search(True)
     return dropdown
 
-def choice_dropdown(labels):
+def choice_dropdown(labels, *, wrap_selection=False):
     """Create a native selection control with the shared plain-list presentation."""
-    return compact_dropdown(Gtk.DropDown.new_from_strings(labels))
+    return compact_dropdown(Gtk.DropDown.new_from_strings(labels), wrap_selection=wrap_selection)
 
 def _descendants(widget):
     child = widget.get_first_child()
@@ -85,14 +87,15 @@ def _install_choice_popup(dropdown):
         popup.connect('map', mapped)
         popup.connect('unmap', unmapped)
 
-def compact_dropdown(dropdown):
+def compact_dropdown(dropdown, *, wrap_selection=False):
     """Keep full choices in the popup while fitting the selected sidebar value."""
     if getattr(dropdown, '_plain_choice', False):
         return dropdown
     dropdown._plain_choice = True
     factory = Gtk.SignalListItemFactory()
     def setup(_, item):
-        item.set_child(Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END,
+        item.set_child(Gtk.Label(xalign=0, wrap=wrap_selection, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                                 ellipsize=Pango.EllipsizeMode.NONE if wrap_selection else Pango.EllipsizeMode.END,
                                  max_width_chars=20, width_chars=1))
     factory.connect('setup', setup)
     factory.connect('bind', lambda _, item: item.get_child().set_text(item.get_item().get_string()))
@@ -301,7 +304,10 @@ def bind_numeric_spin(widget, *, low=None, high=None, integer=False, app=None):
         finally:
             committing[0] = False
         return Gtk.INPUT_ERROR
-    widget.connect('input', input_value)
+    # The signal carries a pointer to an output double. The introspected
+    # connector tries to read that pointer as a double before calling us.
+    # Use the runtime GType (gpointer); input_value never dereferences it.
+    GObject.signal_connect_closure(widget, 'input', input_value, False)
     widget.connect('output', output)
     widget.connect('activate', lambda spin: spin.update())
     focus=Gtk.EventControllerFocus()
@@ -313,6 +319,88 @@ def text(value, style='muted'):
     widget = Gtk.Label(label=value, xalign=0, wrap=True, css_classes=[style])
     widget.set_max_width_chars(40)
     return widget
+
+
+class ParameterSection(Gtk.Box):
+    """Keep the native disclosure's keyboard and accessibility behavior.
+
+    An expander unparents its child as soon as it closes. Let a revealer own
+    the fields instead, so closing and reversing never recreate the editor.
+    """
+    def __init__(self, label, expanded=False):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, css_classes=['parameter-section'])
+        self.header = Gtk.Expander(expanded=expanded)
+        # A childless expander otherwise requests a single line even when
+        # its title wraps. Measure the title box at the actual sidebar width.
+        self.header.set_layout_manager(Gtk.BinLayout())
+        self.set_label(label)
+        self.revealer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_UP,
+                                     reveal_child=expanded)
+        self.append(self.header)
+        self.append(self.revealer)
+        self.header.connect('notify::expanded', self._toggled)
+        self.revealer.connect('notify::child-revealed', self._revealed)
+        self._show_fields(False)
+
+    def set_label(self, label):
+        self.header.set_label(label)
+        title = self.get_label_widget()
+        title.set_xalign(0)
+        title.set_hexpand(True)
+        title.set_wrap(True)
+        title.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+
+    def get_label(self):
+        return self.header.get_label()
+
+    def get_label_widget(self):
+        return self.header.get_label_widget()
+
+    def get_child(self):
+        return self.revealer.get_child()
+
+    def set_child(self, child):
+        self.revealer.set_child(child)
+
+    def grab_focus(self):
+        return self.header.grab_focus()
+
+    def activate(self):
+        return self.header.activate()
+
+    def get_expanded(self):
+        return self.header.get_expanded()
+
+    def set_expanded(self, expanded):
+        # Error navigation and restored groups must be focusable immediately.
+        self.revealer.set_transition_duration(0)
+        self.revealer.set_reveal_child(expanded)
+        self.header.set_expanded(expanded)
+
+    @staticmethod
+    def _toggled(header, _property):
+        section = header.get_parent()
+        interactive = section.revealer.get_reveal_child() != header.get_expanded()
+        section._show_fields(interactive)
+
+    @staticmethod
+    def _revealed(revealer, _property):
+        if revealer.get_child_revealed():
+            revealer.get_parent().remove_css_class('reveal-fields')
+
+    def _show_fields(self, interactive):
+        opened = self.get_expanded()
+        animate = (interactive and self.get_mapped() and self.get_root().has_css_class('parameter-ribbons')
+                   and self.get_settings().get_property('gtk-enable-animations'))
+        for name, enabled in [('expanded', opened), ('reveal-fields', animate and opened)]:
+            (self.add_css_class if enabled else self.remove_css_class)(name)
+        if not opened and self.revealer.get_focus_child():
+            self.header.grab_focus()
+        self.revealer.set_can_focus(opened)
+        self.revealer.set_can_target(opened)
+        self.revealer.set_transition_duration(415 if animate else 0)
+        self.revealer.set_reveal_child(opened)
+
 
 def install_sections(app, left):
     app.page_buttons = {}
@@ -334,7 +422,7 @@ def install_sections(app, left):
         button.get_child().set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         button.get_child().set_width_chars(1)
         app.page_buttons[key] = button
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, css_classes=['parameter-scroll']+(['motion-sidebar'] if key=='motion' else []))
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9 if key=='motion' else 12, css_classes=['parameter-scroll']+(['motion-sidebar'] if key=='motion' else []))
         scroll = Gtk.ScrolledWindow(vexpand=True)
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_child(body)
@@ -361,7 +449,7 @@ def install_sections(app, left):
     left.append(app.parameter_error)
     left.append(app.fields)
     app.sections = {}
-    app.io_frame = Gtk.Expander(label='Drive connections', expanded=True)
+    app.io_frame = ParameterSection('Drive connections', expanded=True)
     app.io_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     for key, title, page, expanded in [
         ('geometry','Main geometry','geometry',True),
@@ -373,21 +461,20 @@ def install_sections(app, left):
         ('housing','Housing & flanges','assembly',True),
     ]:
         section = (app.io_frame if key=='io' else Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-                   if key=='geometry' else Gtk.Expander(label=title, expanded=expanded))
+                   if key=='geometry' else ParameterSection(title, expanded))
         body = app.io_box if key=='io' else Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
         if key=='geometry':
             section.append(body)
         else:
             section.set_child(body)
-            section.get_label_widget().set_wrap(True)
             if page=='motion':section.get_label_widget().add_css_class('motion-section-title')
         app.pages[page].append(section)
         app.sections[key] = (section, body)
     app.eccentric_design_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-    app.eccentric_section = Gtk.Expander(label='Eccentric shaft construction')
+    app.eccentric_section = ParameterSection('Eccentric shaft construction')
     app.eccentric_section.set_child(app.eccentric_design_box)
     app.pages['assembly'].append(app.eccentric_section)
-    app.motion_help = text('Set speed and playback in the motion bar beside the preview.')
+    app.motion_help = text('')
     app.pages['motion'].append(app.motion_help)
     app.load_help = text('Nominal torque and forces use these operating assumptions. They are not allowable loads.')
     app.sections['loads'][1].append(app.load_help)
@@ -401,6 +488,26 @@ def configure_header_popup(popup):
     popup.set_has_arrow(False)
     popup.set_halign(Gtk.Align.END)
     popup.set_offset(0, 8)
+
+
+def _cad_detail(app, source, language):
+    """Only the connection state is UI text. A document can have any name."""
+    if source in ('○ Disconnected', '● Disconnected', '● Connected'):
+        return translate(source, language)
+    state, separator, name = source.partition(' · ')
+    if state == '● Connected' and separator:
+        if not app.fusion_has_document and name == 'no design document':
+            name = translate(name, language)
+        return translate(state, language) + separator + name
+    return source
+
+
+def _describe_cad_status(detail, _, status_ref):
+    status = status_ref()
+    value = detail.get_text()
+    if status is not None and status.get_tooltip_text() != value:
+        status.set_tooltip_text(value)
+        status.update_property([Gtk.AccessibleProperty.DESCRIPTION], [value])
 
 
 def install_cad(app):
@@ -436,14 +543,13 @@ def install_cad(app):
         status=Gtk.Label(label='Not connected',xalign=0,wrap=True,width_chars=1,max_width_chars=24,css_classes=['cad-connection-status'])
         info.append(status);row.append(info)
         connect=Gtk.Button(label='Connect',valign=Gtk.Align.CENTER)
-        connect.update_property([Gtk.AccessibleProperty.LABEL],['Connect '+name])
         connect.connect('clicked',lambda _,key=key:_cad_compact_connect(app,key))
         row.append(connect);compact.append(row)
         app.cad_compact_buttons[key]=connect;app.cad_compact_status[key]=status
         app.cad_connection_rows.append(row)
     footer=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,css_classes=['header-menu-footer'])
     app.cad_setup_button=Gtk.Button(css_classes=['flat'])
-    app.cad_setup_button.update_property([Gtk.AccessibleProperty.LABEL],['Setup & connection status'])
+    accessible_label(app, app.cad_setup_button, 'Setup & connection status')
     footer_content=Gtk.Box(spacing=6)
     from workspace_ui import workspace_glyph
     icon=workspace_glyph('settings',app.cad_setup_button)
@@ -483,6 +589,15 @@ def install_cad(app):
     app.send_btn.connect('clicked', lambda _: (popup.popdown(), app.send()))
     app.send_btn.set_tooltip_text('Add a new group to the active CAD document. Sending again creates another group.')
     body.append(app.send_btn)
+    app.parametric_send_btn = Gtk.Button(label='Create parametric model')
+    app.parametric_send_btn.connect('clicked', lambda _: (popup.popdown(), app.send_parametric()))
+    app.parametric_send_btn.set_tooltip_text('Create a SolidCraft model with editable dimensions.')
+    app.send_btn.bind_property('sensitive', app.parametric_send_btn, 'sensitive', GObject.BindingFlags.SYNC_CREATE)
+    body.append(app.parametric_send_btn)
+    app.parametric_regenerate_btn = Gtk.Button(label='Regenerate parametric model')
+    app.parametric_regenerate_btn.connect('clicked', lambda _: (popup.popdown(), app.regenerate_parametric()))
+    app.parametric_regenerate_btn.set_tooltip_text('Apply SolidCraft parameter edits to the selected linked RatioLab model.')
+    body.append(app.parametric_regenerate_btn)
     app.cad_hint = text('Connect or launch SolidCraft, then add a new group to the active document.')
     solidcraft_details = Gtk.Expander(label='Connection details')
     solidcraft_details.set_child(app.cad_hint)
@@ -565,8 +680,14 @@ def install_cad(app):
     app.cad_action.connect('clicked', primary)
     for control in (app.send_btn,app.fusion_send_btn,app.connect_btn,app.fusion_connect_btn):
         control.connect('notify::sensitive',lambda *_:sync_cad_action(app))
-    for label in (app.connection_label,app.fusion_connection_label):
-        label.connect('notify::label',lambda *_:_sync_cad_compact(app))
+    for key, detail in (('solidcraft', app.connection_label), ('fusion', app.fusion_connection_label)):
+        # A translated label notification must not reset the compact row to English.
+        detail._ratiolab_label_localizer = _cad_detail
+        status = app.cad_compact_status[key]
+        status._ratiolab_literal_tooltip = True
+        status_ref = status.weak_ref()
+        detail.connect_after('notify::label', _describe_cad_status, status_ref)
+        _describe_cad_status(detail, None, status_ref)
     sync_cad_action(app)
 
 
@@ -613,9 +734,6 @@ def _sync_cad_compact(app):
         message=('Connecting…' if pending else 'Connected · no active document' if no_document else
                  'Connected · selected' if selected else 'Connected' if connected else 'Not connected')
         status.set_text(message)
-        detail=app.fusion_connection_label if key=='fusion' else app.connection_label
-        status.set_tooltip_text(detail.get_text())
-        status.update_property([Gtk.AccessibleProperty.DESCRIPTION],[detail.get_text()])
         if selected:status.add_css_class('cad-connected')
         else:status.remove_css_class('cad-connected')
         label='Connect' if pending else 'Check' if no_document else 'Connected' if selected else 'Select' if connected else 'Connect'
@@ -624,7 +742,8 @@ def _sync_cad_compact(app):
         else:button.remove_css_class('flat')
         control=app.fusion_connect_btn if key=='fusion' else app.connect_btn
         button.set_sensitive(not app.busy and control.get_sensitive() and not(selected and not no_document))
-        button.update_property([Gtk.AccessibleProperty.LABEL],[label+' '+('Autodesk Fusion' if key=='fusion' else 'SolidCraft')])
+        product = 'Autodesk Fusion' if key == 'fusion' else 'SolidCraft'
+        accessible_label(app, button, label, suffix=product)
     if hasattr(app,'cad_fit'):app.cad_fit()
 
 
@@ -675,6 +794,12 @@ def geometry_groups(app, specs):
         app.tooth_tips.step_inputs.clear()
     group_open={key:box._section.get_expanded() for key,box in old_groups.items() if hasattr(box,'_section')}
     groups = {}
+    def field_changed(spin, key):
+        # A retired spin can emit a final focus-out update after a tab switch
+        # or rollback. Only the current editor may schedule geometry work.
+        if app.inputs.get(key) is spin:
+            app.changed(spin)
+
     def group(key, title):
         if key not in groups:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, css_classes=['parameter-group'])
@@ -683,11 +808,7 @@ def geometry_groups(app, specs):
                 box.set_spacing(11)
                 app.sections['geometry'][1].append(box)
             else:
-                disclosure=Gtk.Expander(label=title,expanded=group_open.get(key,not key.startswith('tooth_tips_')))
-                if key.startswith('tooth_tips_'):
-                    heading=Gtk.Label(label=title,xalign=0,wrap=True,wrap_mode=Pango.WrapMode.WORD_CHAR)
-                    heading.set_max_width_chars(20)
-                    disclosure.set_label_widget(heading)
+                disclosure=ParameterSection(title, group_open.get(key, not key.startswith('tooth_tips_')))
                 disclosure.set_child(box)
                 box._section=disclosure
                 app.sections['geometry'][1].append(disclosure)
@@ -710,10 +831,14 @@ def geometry_groups(app, specs):
                            for stage in (1,2,3)
                            for key in ('pinion','wheel','module','width','helix','gap','pressure','backlash','profile_shift','center_extra'))
     order = {key: i for i, key in enumerate(main_order)}
-    specs = sorted(specs, key=lambda s: order.get(s[0], len(order)))
-    app.sections['housing'][0].set_label('Shaft layout' if multistage else
+    mixed = getattr(app, 'mixed_editor', None)
+    if not mixed:
+        specs = sorted(specs, key=lambda s: order.get(s[0], len(order)))
+    app.sections['housing'][0].set_label('Stage construction' if mixed else 'Shaft layout' if multistage else
                                         'Ring carrier & flanges' if app.family == 'cycloidal' else 'Housing & flanges')
+    from field_correction_ui import limit_button
     app.field_feedback, app.linked_notes, app.field_containers = {}, {}, {}
+    app.field_buttons = {'input_rpm': app.motion_limit_button}
     app.input_geometry_groups = {}
     app.geometry_derived = {}
     app.geometry_group_boxes = groups
@@ -736,7 +861,9 @@ def geometry_groups(app, specs):
         if key in inactive or key=='input_rpm' or app.family=='differential' and key=='spiral_hand' or (key.startswith('print_') and app.option_values.get('eccentric_design')!='fdm_bolted'):
             continue
         page = 'geometry'
-        if tips:
+        if mixed and key not in ('input_torque','efficiency'):
+            target = mixed.panels[int(key[-1])] if key[-1].isdigit() else group('main', '')
+        elif tips:
             target = group(*tips)
         elif key in ('input_b_rpm','output_difference_rpm'):
             target, page = app.io_box, 'motion'
@@ -768,6 +895,8 @@ def geometry_groups(app, specs):
         unit_match = re.search(r'\[([^]]+)\]', label)
         caption = re.sub(r'\s*\[[^]]+\]', '', label).split(' (')[0]
         caption = {'pinion':'Pinion teeth', 'wheel':'Wheel teeth', 'module':'Module', 'width':'Face width'}.get(key,caption)
+        if mixed:
+            caption = mixed.caption(key, caption)
         if tips:
             caption = 'Semitopping angle' if key.endswith('semitopping_angle_deg') else 'Semitopping height' if key.endswith('semitopping_mm') else 'Topping removal'
         unit = unit_match.group(1) if unit_match else ''
@@ -796,11 +925,11 @@ def geometry_groups(app, specs):
             if isinstance(child, Gtk.Button): child.set_visible(False)
             child = child.get_next_sibling()
         spin.set_tooltip_text(label + " · Use Up/Down to step")
-        spin.update_property([Gtk.AccessibleProperty.LABEL],[label])
+        accessible_label(app, spin, label)
         bind_numeric_spin(spin, low=low, high=high, integer=key in INTEGER, app=app)
         set_numeric_value(spin, value)
-        spin.connect('value-changed', app.changed)
-        spin.connect('changed', app.changed)
+        spin.connect('value-changed', field_changed, key)
+        spin.connect('changed', field_changed, key)
         if hasattr(app,'tooth_tips'):app.tooth_tips.bind(spin,key)
         name.set_mnemonic_widget(spin)
         binding = help_controller.bind(name, spin, key, row)
@@ -834,7 +963,7 @@ def geometry_groups(app, specs):
                                   css_classes=['field-label'])
             step_input = app.tooth_tips.step_control(spin, key, step)
             step_name.set_mnemonic_widget(step_input)
-            step_input.update_property([Gtk.AccessibleProperty.LABEL], [label+' · Step size'])
+            accessible_label(app, step_input, label+' · Step size')
             pair = Gtk.Grid(column_homogeneous=True, column_spacing=6, row_spacing=5,
                             hexpand=True)
             pair.attach(row, 0, 0, 1, 1)
@@ -842,6 +971,14 @@ def geometry_groups(app, specs):
             pair.attach(field, 0, 1, 1, 1)
             pair.attach(step_input, 1, 1, 1, 1)
             container.append(pair)
+        elif key in ('input_b_rpm', 'output_difference_rpm'):
+            # Retain the full parameter name in F1 and on the spin control.
+            name.set_label('Input B · rpm' if key == 'input_b_rpm' else 'B−A · rpm')
+            drive = Gtk.Box(css_classes=['io-role', 'io-input'])
+            drive.append(row)
+            drive.append(field)
+            container.add_css_class('io-speed')
+            container.append(drive)
         else:
             container.append(row)
             container.append(field)
@@ -849,6 +986,8 @@ def geometry_groups(app, specs):
         feedback.set_visible(False)
         container.append(feedback)
         app.field_feedback[key] = feedback
+        app.field_buttons[key] = limit_button(app, key)
+        container.append(app.field_buttons[key])
         if key in ('bore','input_shaft','output_shaft') or app.family=='differential' and key=='output_teeth':
             linked = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
             note = text('')
@@ -859,7 +998,10 @@ def geometry_groups(app, specs):
             linked.set_visible(False)
             container.append(linked)
             app.linked_notes[key] = (linked, note)
-        target.append(container)
+        if key in ('input_b_rpm', 'output_difference_rpm'):
+            target.prepend(container)
+        else:
+            target.append(container)
         if key in ('planets', 'pins'):
             derived = Gtk.Box(spacing=8)
             title = ('First ring teeth · fixed · derived' if app.family=='wolfrom' else 'Ring teeth · derived') if key=='planets' else 'Disc lobes · derived'
@@ -888,8 +1030,8 @@ def geometry_groups(app, specs):
         if app.family=='differential' and key=='output_teeth' and app.option_values.get('ratio_mode','custom')!='custom':spin.set_sensitive(False)
     parent=app.sections['geometry'][1]
     extra_open=bool(getattr(app,'extra_geometry_expander',None) and app.extra_geometry_expander.get_expanded())
-    app.extra_geometry_expander=Gtk.Expander(label='All model parameters',expanded=extra_open,css_classes=['geometry-disclosure'])
-    app.extra_geometry_expander.get_label_widget().set_wrap(True)
+    app.extra_geometry_expander=ParameterSection('All model parameters', extra_open)
+    app.extra_geometry_expander.add_css_class('geometry-disclosure')
     extra_fields=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=9)
     app.extra_geometry_expander.set_child(extra_fields)
     for key in ('output','shafts'):
@@ -897,7 +1039,11 @@ def geometry_groups(app, specs):
             section=getattr(groups[key],'_section',groups[key])
             parent.remove(section)
             extra_fields.append(section)
-    for first, second in [('pinion','wheel'),('sun','planet'),('sun2','planet2'),('module','width')]:
+    pairs = [('pinion','wheel'),('sun','planet'),('sun2','planet2'),('module','width')]
+    if mixed:
+        pairs = [('width','bore')] + [(a+str(n),b+str(n)) for n in mixed.panels
+                                     for a,b in [('sun','planet'),('pinion','wheel'),('module','planets')]]
+    for first, second in pairs:
         one,two=app.field_containers.get(first),app.field_containers.get(second)
         if one is None or two is None or one.get_parent() is not two.get_parent():continue
         parent=one.get_parent();previous=one.get_prev_sibling()
@@ -913,7 +1059,6 @@ def geometry_groups(app, specs):
             pair.attach(container,column,1,1,1)
     if app.advanced_fields.get_first_child():
         app.advanced_expander.add_css_class('geometry-disclosure')
-        app.advanced_expander.get_label_widget().set_wrap(True)
         restore=Gtk.Button(label='Restore model defaults',css_classes=['flat','model-restore'])
         restore.get_child().set_wrap(True)
         restore.set_tooltip_text('Restore defaults. Use Undo in the toolbar to restore your edits.')
@@ -977,6 +1122,8 @@ def reveal_error(app):
         return
     if key not in app.inputs:
         return
+    if getattr(app,'mixed_editor',None) and key[-1].isdigit():
+        app.mixed_editor.select(int(key[-1]))
     show_page(app, app.input_pages.get(key, 'geometry'))
     if key in ADVANCED or key=='center_extra':
         app.advanced_expander.set_expanded(True)
@@ -991,7 +1138,7 @@ def reveal_error(app):
                 section.set_expanded(True)
     parent=app.inputs[key].get_parent()
     while parent is not None and parent is not app.fields:
-        if isinstance(parent,Gtk.Expander):parent.set_expanded(True)
+        if isinstance(parent,(Gtk.Expander, ParameterSection)):parent.set_expanded(True)
         parent=parent.get_parent()
     app.inputs[key].grab_focus()
 
@@ -1018,23 +1165,30 @@ def update_family(app):
     message='Linked dimensions update automatically.' if enabled else 'Automatic catalog unavailable for this construction. See the disabled controls and reasons below; adjust the dedicated geometry and interfaces.'
     if app.family=='internal':message='Linked catalog dimensions cover the pinion shaft only. The ring output needs a dedicated annular support.'
     app.mount_help.set_text(message)
-    if app.family == 'differential':
-        app.motion_help.set_text('Direct carrier input drives two side outputs. B−A is a prescribed speed boundary, not a second motor or load-based speed split.' if app.option_values.get('configuration')=='classic' else 'External belts, pulleys and motors are added later in your CAD. The output has two motions; no single reduction ratio or output torque is calculated.')
-    elif not app.io_frame.get_visible():
-        app.motion_help.set_text('This is a single gear. Use Start motion in the motion bar to see it rotate and set speed and torque.')
-    elif any(b.has_css_class('drive-member-card') for b in app.io_mode_buttons.values()):
-        app.motion_help.set_text('Motor → input · Load → output')
-    else:
-        app.motion_help.set_text('Connect the motor to the input and the load to the output.')
-    paired=any(b.has_css_class('drive-member-card') for b in app.io_mode_buttons.values())
-    app.pages['motion'].set_spacing(0 if paired else 12)
-    app.motion_help.set_margin_top(10 if paired else 0)
-    if paired:
-        app.motion_help.add_css_class('drive-footer')
-        app.sections['loads'][0].add_css_class('direct-drive-loads')
-    else:
-        app.motion_help.remove_css_class('drive-footer')
-        app.sections['loads'][0].remove_css_class('direct-drive-loads')
+    app.motion_help.set_visible(bool(app.mixed_editor))
+    layout_motion_rows(app)
+
+
+def layout_motion_rows(app):
+    # The guide wraps editable captions in a box. Align that entire cell with
+    # read-only captions. Nested stages already use the full available width.
+    stacked = app.text_size.get_selected() != 0
+    for row in app.io_box:
+        if row.has_css_class('io-speed'):
+            row = row.get_first_child()
+        if not row.has_css_class('io-role'):
+            continue
+        row.set_orientation(Gtk.Orientation.VERTICAL if stacked else Gtk.Orientation.HORIZONTAL)
+        row.set_spacing(2 if stacked else 6)
+        cell = row.get_first_child()
+        caption = cell if isinstance(cell, Gtk.Label) else cell.get_first_child()
+        caption.set_max_width_chars(38 if stacked else 1)
+        caption.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        cell.set_hexpand(False)
+        if stacked:
+            row.remove_css_class('io-inline')
+        else:
+            row.add_css_class('io-inline')
 
 
 def construction_notice(design):
@@ -1149,6 +1303,15 @@ def install_exports(app):
     body.append(app.export_format)
     app.export_description = text('')
     body.append(app.export_description)
+    from phase_markers import MODES as marking_modes
+    phase_options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    phase_label = text('Engrave phase markers', 'field-label')
+    app.export_phase_marks = choice_dropdown(['None', 'Dimples', 'Lines', 'Dimples and lines'])
+    phase_label.set_mnemonic_widget(app.export_phase_marks)
+    app.export_phase_marks.set_tooltip_text('Cut shallow recesses into suitable STEP faces.')
+    phase_options.append(phase_label)
+    phase_options.append(app.export_phase_marks)
+    body.append(phase_options)
     app.export_quality = text('')
     body.append(app.export_quality)
     body.append(quality_button)
@@ -1168,10 +1331,16 @@ def install_exports(app):
         subset = app.export_scope.get_selected() == 1
         indices = selected if subset else range(total)
         kind, title, description, fn = formats[app.export_format.get_selected()]
+        phase_options.set_visible(kind == 'step')
         count = len(indices)
-        app.export_count.set_text(f'{count} selected / {total} components' if subset else f'All {total} components · complete assembly')
+        if not count:
+            summary = 'Select current components in Tools → Components.'
+        elif subset:
+            summary = f'{count} selected / 1 component' if total == 1 else f'{count} selected / {total} components'
+        else:
+            summary = '1 component · complete assembly' if total == 1 else f'All {total} components · complete assembly'
+        app.export_count.set_text(summary)
         names.set_text('\n'.join(f'{i+1:03d} · {app.design.parts[i].name}' for i in indices))
-        if not count:app.export_count.set_text('Select current components in Tools → Components.')
         app.export_description.set_text(description + ('\nSource project and calculations remain complete.' if kind == 'package' and subset else ''))
         quality = (getattr(app.design, 'quality', None) or {}).get('export_mm') if app.design else None
         app.export_quality.set_text((f'Export interpolation: {quality} mm' if quality else 'Export interpolation: component defaults') + '\nProcedural surfaces; existing profiles and meshes retain their sampling.')
@@ -1186,16 +1355,17 @@ def install_exports(app):
         update_scope()
         if not app.export_confirm.get_sensitive():return
         kind, title, description, fn = formats[app.export_format.get_selected()]
+        options = {'phase_marks': marking_modes[app.export_phase_marks.get_selected()]} if kind == 'step' else {}
         popup.popdown()
-        if app.export_scope.get_selected() == 1:app.components.export(kind)
-        else:fn()
+        if app.export_scope.get_selected() == 1:app.components.export(kind, **options)
+        else:fn(**options)
     app.export_confirm = Gtk.Button(label='Export', css_classes=['suggested-action'])
     app.export_confirm.connect('clicked', run)
     app.update_export_scope = update_scope
     app.export_scope.connect('notify::selected', lambda *_: names_box.set_expanded(app.export_scope.get_selected() == 1))
     app.export_scope.connect('notify::selected', update_scope)
     app.export_format.connect('notify::selected', update_scope)
-    popup.connect('show', lambda *_:(app.export_scope.set_selected(0), update_scope()))
+    popup.connect('show', lambda *_:(app.export_scope.set_selected(0), app.export_phase_marks.set_selected(0), update_scope()))
     def open_export(kind='step', selected=False):
         app.export_menu.popup()
         app.export_scope.set_selected(1 if selected else 0)
@@ -1269,7 +1439,7 @@ def open_link(app, uri):
     return True  # Suppress Gtk.LinkButton's default unsanitized launch handler.
 
 def install_shortcuts(app):
-    for name, callback in [('new', app.new_project), ('open', app.load_dialog), ('save', app.save_dialog), ('save-as', app.save_as_dialog), ('undo', app.undo_project), ('redo', app.redo_project), ('close', app.close_project), ('export', lambda _: app.export_menu.popup())]:
+    for name, callback in [('new', app.new_project), ('open', app.load_dialog), ('save', app.save_dialog), ('save-as', app.save_as_dialog), ('undo', app.undo_project), ('redo', app.redo_project), ('close', app.close_active_project), ('export', lambda _: app.export_menu.popup())]:
         action = Gio.SimpleAction.new(name, None)
         action.connect('activate', lambda _, parameter, fn=callback: fn(None) if not app.busy else None)
         app.add_action(action)

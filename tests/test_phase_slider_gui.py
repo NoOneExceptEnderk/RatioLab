@@ -12,6 +12,7 @@ import app as app_module
 import preview3d
 import test_workspace_theme_preferences as fixtures
 from test_interference_gui import pump, wait_until
+from ratiolab_checks import _wait_for_frame
 
 
 class PhaseSliderGuiTests(unittest.TestCase):
@@ -25,6 +26,8 @@ class PhaseSliderGuiTests(unittest.TestCase):
         a.load_config_data(dict(format='solidcraft-riduttori/1',family=family,parameters=parameters))
         self.assertTrue(wait_until(lambda:not a.busy and not a.pending and not a._geometry_waiting
                                   and a.canvas.design is not None and a.canvas.design.family==family))
+        # A generated design can precede the first nonzero GTK allocation.
+        _wait_for_frame(a.canvas, GLib.MainContext.default())
         return a
 
     def test_scrubbing_pauses_and_renders_without_generating_geometry_or_changing_project(self):
@@ -51,6 +54,65 @@ class PhaseSliderGuiTests(unittest.TestCase):
         self.assertEqual(a.motion_phase.get_value(),0)
         c.set_motion_playing(True);pump(.15);c.set_motion_playing(False)
         self.assertAlmostEqual(a.motion_phase.get_value(),degrees(c.motion_phase)%360,places=5)
+
+    def test_phase_markers_follow_the_part_in_rendered_frames(self):
+        from io import BytesIO
+        import cairo
+        from component_geometry import project
+        from motion import transform
+
+        a = self.model('spur', input_rpm=60)
+        c = a.canvas
+        c.view('top')
+        self.assertTrue(wait_until(lambda: c.camera_transition is None))
+        markers = c.scene.parts[0].phase_markers
+        rest = [markers['dot'][:3]]
+        for lo, hi in zip(markers['ends'][::2], markers['ends'][1::2]):
+            if lo < hi:
+                rest.append(tuple(x+(lo+hi)/2*d for x,d in zip(markers['origin'],markers['axis'][:3])))
+        self.assertEqual(len(rest), 3)
+        dimples, lines = (a.view_options[key] for key in ('phase_dimples', 'phase_lines'))
+        before = deepcopy(a.project_snapshot())
+        a.motion_connections.emit('clicked')
+        self.assertFalse(dimples.is_ancestor(a.pages['motion']) or lines.is_ancestor(a.pages['motion']))
+        a.view_menu.set_active(True)
+        self.assertTrue(wait_until(lambda: dimples.get_mapped() and lines.get_mapped()))
+        self.assertTrue(dimples.get_active() and lines.get_active())
+        a.view_menu.set_active(False)
+        self.assertTrue(wait_until(lambda: not dimples.get_mapped() and not lines.get_mapped()))
+
+        def brightness(points):
+            captured = []
+            c.capture_png(lambda data,error: captured.append((data,error)))
+            self.assertIsNone(captured[0][1])
+            image = cairo.ImageSurface.create_from_png(BytesIO(captured[0][0]))
+            w, h = image.get_width(), image.get_height()
+            pixels = image.get_data()
+            values = []
+            for point in points:
+                x,y = project(point,c.camera_center,c.camera_radius,c.zoom,c.yaw,c.tilt,w,h,c.roll)
+                offset = int(y)*image.get_stride()+4*int(x)
+                values.append(sum(pixels[offset:offset+3]))
+            return values
+
+        for angle in (0, 73):
+            a.motion_phase.set_value(angle)
+            phase = radians(angle)
+            self.assertTrue(wait_until(lambda: isclose(c.rendered_phase,phase,abs_tol=1e-10)))
+            locations = [transform(c.motion_plan.matrix(0,phase), p) for p in rest]
+            dimples.set_active(False)
+            lines.set_active(False)
+            plain = brightness(locations)
+            for show_dots, show_lines in ((True,False), (False,True), (True,True)):
+                dimples.set_active(show_dots)
+                lines.set_active(show_lines)
+                marked = brightness(locations)
+                for actual, baseline, visible in zip(marked,plain,(show_dots,show_lines,show_lines)):
+                    if visible:
+                        self.assertLess(actual, baseline*.7, (angle, marked, plain))
+                    else:
+                        self.assertEqual(actual, baseline, (angle, marked, plain))
+        self.assertEqual(a.project_snapshot(), before)
 
     def test_rack_uses_working_stroke_and_invalid_or_stationary_preview_disables_slider(self):
         a=self.model('rack',input_rpm=-60);c=a.canvas
@@ -95,7 +157,8 @@ class PhaseSliderGuiTests(unittest.TestCase):
         for language in ('en','it','ta'):
             a.language.change(language)
             for scale in (0,2):
-                a.text_size.set_selected(scale);pump(.2)
+                a.text_size.set_selected(scale)
+                _wait_for_frame(a.canvas, GLib.MainContext.default())
                 bounds=[]
                 for angle in (0,9.9,10,99.9,100,359.9):
                     a.canvas.seek_motion_phase(radians(angle));pump(.04)
@@ -155,6 +218,7 @@ class PhaseSliderGuiTests(unittest.TestCase):
         self.addCleanup(settings.set_property,'gtk-enable-animations',previous)
         settings.set_property('gtk-enable-animations',False)
         def capture():
+            _wait_for_frame(a.canvas, GLib.MainContext.default())
             snapshot=Gtk.Snapshot()
             Gtk.WidgetPaintable.new(phase).snapshot(snapshot,phase.get_width(),phase.get_height())
             return a.win.get_renderer().render_texture(snapshot.to_node(),None).save_to_png_bytes().get_data()

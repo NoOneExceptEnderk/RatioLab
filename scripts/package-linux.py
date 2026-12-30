@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -37,6 +38,10 @@ def add_tree(archive, source, prefix):
         info.uid = info.gid = 0
         info.uname = info.gname = 'root'
         info.mtime = int(os.environ.get('SOURCE_DATE_EPOCH', '0'))
+        # install.sh preserves archive modes. Shared write access would
+        # disqualify an otherwise valid per-user installation for updates.
+        if info.isdir() or info.isfile():
+            info.mode &= ~0o022
         return info
     archive.add(source, arcname=prefix, filter=normalize)
 
@@ -70,6 +75,11 @@ def make_deb(bundle, output, version, arch, glibc):
             path.write_text('#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n'
                             '    update-desktop-database /usr/share/applications || true\nfi\nexit 0\n')
             path.chmod(0o755)
+        # Normalize only the package copy, including generated directories.
+        for path in root.rglob('*'):
+            mode = path.lstat().st_mode
+            if not stat.S_ISLNK(mode) and mode & 0o022:
+                path.chmod(stat.S_IMODE(mode) & ~0o022)
         subprocess.run(['dpkg-deb', '--build', '--root-owner-group', str(root), str(output)], check=True)
 
 

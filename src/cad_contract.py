@@ -9,7 +9,7 @@ binding is required. Coverage is explicit and unsupported operations fail.
 from copy import deepcopy
 from hashlib import sha256
 import json
-from math import isfinite
+from math import isfinite, pi
 
 from precise_numbers import transport
 from rust_geometry import call
@@ -35,6 +35,41 @@ def _single(family,v):
         kind='cylindrical_gear',parameters=transport(p),placement=dict(center_mm=[0.,0.],z_mm=0.,phase_rad=0.),port={})])
 
 
+def _parallel_single(v):
+    from engineering import mesh
+    from tooth_tips import parameters as tip_parameters
+
+    if v['wheel'] <= v['pinion']:
+        raise ValueError('The driven wheel must have more teeth than the pinion.')
+    helix, shift = v.get('helix', 0), v['profile_shift']
+    double = v['variant'] == 'double'
+    gap = v.get('gap', 0)
+    width = v['width']
+    pair = mesh(v['pinion'], v['wheel'], v['module'], v['pressure'], helix,
+                (width - gap) / 2 if double else width, shift, v['center_extra'],
+                backlash=v['backlash'], tooth_tips1=tip_parameters(v, 'pinion'),
+                tooth_tips2=tip_parameters(v, 'wheel'))
+    components = []
+    shafts = []
+    members = (
+        ('pinion', 'input', 0., 0., v['bore'], helix, shift),
+        ('wheel', 'output', pair['center_distance_mm'], pi + pi / v['wheel'], v['output_bore'], -helix, -shift),
+    )
+    for role, shaft, x, phase, bore, beta, profile_shift in members:
+        name = f'S1_{role.title()}'
+        parameters = dict(z=v[role], m=v['module'], pressure=v['pressure'], backlash=v['backlash'],
+                          width=width, bore=bore, helix=beta, shift=profile_shift, ha=1, hf=1.25,
+                          internal=False, double=double, gap=gap, **tip_parameters(v, role))
+        components.append(dict(id=name, name=name, kind='cylindrical_gear', parameters=transport(parameters),
+                               placement=dict(center_mm=[x,0.], z_mm=0., phase_rad=phase), port={}))
+        if bore > 0:
+            name = f'Shaft_{shaft}'
+            shafts.append(dict(id=name, name=name, kind='circular_extrusion',
+                               parameters=dict(radius_mm=bore / 2, bore_radius_mm=0., width=width + 16),
+                               placement=dict(center_mm=[x,0.], z_mm=-8., phase_rad=0.), port={}))
+    return dict(components=components + shafts)
+
+
 def create(family,parameters=None,*,tolerance_mm=.001):
     """Normalize source inputs and derive a CAD-neutral nominal plan in Rust.
 
@@ -48,10 +83,12 @@ def create(family,parameters=None,*,tolerance_mm=.001):
     from geometry import validate
     from parallel_multistage import count
     v=validate(family,parameters or {})
+    if v.get('construction_preset', 'standard') != 'standard':
+        raise ValueError('Direct mathematical CAD does not support this construction preset.')
     if v.get('bearing_mode','manual')!='manual' or v.get('hardware_mode','none')!='none':
         raise ValueError('Direct mathematical CAD currently requires manual dimensions and no catalog hardware.')
     if family in ('spur','helical','double'):plan=_single(family,v)
-    elif family=='parallel' and count(v)>1:plan=call('nominal_parallel_plan',v)
+    elif family=='parallel':plan=call('nominal_parallel_plan',v) if count(v)>1 else _parallel_single(v)
     elif family=='rack':plan=call('nominal_rack_plan',v)
     else:raise ValueError('Direct mathematical CAD recipe is not implemented for this family / variant.')
     # Canonical values retain the compatibility number AND exact source map.

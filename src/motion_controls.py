@@ -4,17 +4,26 @@
 import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, GLib, Gdk, Graphene, Pango
-from math import log1p, expm1, isfinite, copysign, degrees, radians, pi
+from math import isfinite, degrees, radians, pi
 from gui_workflow import (set_numeric_value, numeric_value,
                           _track_numeric_entry, _normalize_numeric_entry)
 
 
+SLIDER_MAX_RPM = 1000
+
+
 def scale_rpm(value):
-    return copysign(log1p(abs(value)), value)
+    """Only the thumb is limited. The signed project RPM stays exact."""
+    return min(abs(float(value)), SLIDER_MAX_RPM)
 
 
-def unscale_rpm(value):
-    return copysign(expm1(abs(value)), value)
+def _opposite_rpm(value):
+    from precise_numbers import from_text, source
+    text = source(value)
+    if isinstance(text, str):
+        text = text.strip()
+        return from_text(text[1:] if text.startswith('-') else '-' + text.removeprefix('+'))
+    return -value
 
 
 class PhaseScale(Gtk.Scale):
@@ -117,11 +126,16 @@ def install(app, container):
     container.append(transport)
     row = Gtk.Box(spacing=7,css_classes=['motion-input-row'])
     container.append(row)
+    from field_correction_ui import limit_button
+    app.motion_limit_feedback = Gtk.Label(xalign=0, wrap=True, visible=False, css_classes=['motion-input-error'])
+    container.append(app.motion_limit_feedback)
+    app.motion_limit_button = limit_button(app, 'input_rpm')
+    container.append(app.motion_limit_button)
     play = Gtk.Button(label='Play',css_classes=['motion-play'])
     app.motion_play = app.quick_play = play
     transport.append(play)
     def toggle(_):
-        if not app.canvas.motion_playing and app.view_options['exploded'].get_active():
+        if not app.canvas.motion_playing and not app.canvas.mixed_stages and app.view_options['exploded'].get_active():
             app.view_options['exploded'].set_active(False)
         app.canvas.set_motion_playing(not app.canvas.motion_playing)
     play.connect('clicked', toggle)
@@ -150,12 +164,28 @@ def install(app, container):
     slider_row = Gtk.Box(spacing=8)
     row.append(slider_row)
     slider_row.set_hexpand(True)
-    slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, log1p(100000), .01)
+    from workspace_ui import workspace_glyph
+    direction = Gtk.ToggleButton(css_classes=['motion-direction'], valign=Gtk.Align.CENTER)
+    direction_icon = workspace_glyph('rotation-positive', direction)
+    direction_icon.set_size_request(24, 24)
+    direction_icon.set_halign(Gtk.Align.CENTER)
+    direction_icon.set_valign(Gtk.Align.CENTER)
+    direction.set_child(direction_icon)
+    direction.connect('notify::tooltip-text', lambda button, *_: button.update_property(
+        [Gtk.AccessibleProperty.LABEL], [button.get_tooltip_text()]))
+    direction.set_tooltip_text('Reverse input rotation')
+    app.motion_direction = direction
+    slider_row.append(direction)
+    slider_row.append(Gtk.Label(label='0', css_classes=['muted']))
+    slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, SLIDER_MAX_RPM, 1)
+    slider.set_increments(1, 100)
     slider.set_draw_value(False)
     slider.set_valign(Gtk.Align.CENTER)
     slider.set_hexpand(True)
     app.motion_speed = slider
     slider.add_css_class('motion-scale')
+    slider_row.append(slider)
+    slider_row.append(Gtk.Label(label=str(SLIDER_MAX_RPM), css_classes=['muted']))
     reset = Gtk.Button(label='Initial pose',css_classes=['flat'])
     app.motion_reset = reset
     transport.insert_child_after(reset,play)
@@ -217,8 +247,13 @@ def install(app, container):
         # on every display tick and refresh its readout at most ten times/s.
         if app.canvas.motion_playing and now-phase_text_time[0] < 100000:return True
         phase_text_time[0] = now
-        text=(f"Rack travel · {app.canvas.motion_plan.matrix(1,app.canvas.motion_phase)[12]:+.3f} mm"
-              if app.canvas.design and app.canvas.design.family=='rack' else f'Reference phase · {degrees(app.canvas.motion_phase)%360:.1f}°')
+        if app.canvas.design and app.canvas.design.family == 'rack':
+            from io_controls import update_rack_travel
+            position = app.canvas.motion_plan.matrix(1, app.canvas.motion_phase)[12]
+            text = f'Rack travel · {position:+.3f} mm'
+            update_rack_travel(app, position)
+        else:
+            text = f'Reference phase · {degrees(app.canvas.motion_phase)%360:.1f}°'
         if app.canvas.motion_plan is not phase_reserve_plan and app.canvas.design and app.canvas.design.family=='rack':
             limit = max(map(abs, app.canvas.design.analysis['rack']['travel_limits_mm']))
             reserves = (f'Rack travel · {limit:+.3f} mm', f'Rack travel · {-limit:+.3f} mm')
@@ -282,6 +317,8 @@ def install(app, container):
     def show_value(value):
         app.motion_syncing = True
         set_numeric_value(entry, value)
+        if value:
+            direction.set_active(value < 0)
         app.motion_syncing = False
     def apply_rate(value, *, sync_slider=True):
         low, high = getattr(app, 'motion_rate_limits', (0, 100000))
@@ -296,6 +333,8 @@ def install(app, container):
             slider.set_value(scale_rpm(value))
             app.motion_syncing = False
         show_value(value)
+        if not value and getattr(app, 'tabs', None) and app.tabs.active:
+            app.tabs.active.view['reverse_at_zero'] = direction.get_active()
         if hasattr(app, 'motion_rpm'):
             app.motion_rpm = value
             app.apply_motion_rate(drag_group or (app.family, 'input_rpm'),now=drag_time)
@@ -316,6 +355,11 @@ def install(app, container):
             apply_rate(value)
         except ValueError as exc:
             app.motion_input_invalid = True
+            if (getattr(app, 'stage_ui', None) and app.stage_ui.rows and not app.project_restoring
+                    and app.document.current.get('pending_stage') == app.stage_ui.active):
+                app.reconcile_project(app.document.token)
+            if hasattr(app, 'field_correction'):
+                app.field_correction.offer(exc)
             app.error_field = 'input_rpm'
             entry.add_css_class('field-error')
             error.set_text(str(exc))
@@ -330,10 +374,19 @@ def install(app, container):
                 if action is not None:action.set_sensitive(False)
     app.commit_motion_rate = commit
     def editing(*args):
-        if not getattr(app, 'motion_syncing', False):
+        if not getattr(app, 'motion_syncing', False) and not getattr(entry, '_numeric_setting', False):
             app.motion_rate_editing = True
             if not app.building:
                 app.project_changed((app.family, 'input_rpm'))
+                if hasattr(app, 'field_correction'):
+                    app.field_correction.edited('input_rpm')
+                    try:
+                        rate = numeric_value(entry)
+                    except ValueError:
+                        return
+                    low, high = app.motion_rate_limits
+                    if not low <= rate <= high:
+                        app.field_correction.offer(ValueError())
     entry.connect('changed', editing)
     entry.connect('activate', commit)
     focus = Gtk.EventControllerFocus()
@@ -342,7 +395,7 @@ def install(app, container):
     def slider_changed(widget):
         if getattr(app, 'motion_syncing', False):return
         nonlocal preview_value, drag_source
-        value = round(unscale_rpm(widget.get_value()))
+        value = round(widget.get_value()) * (-1 if direction.get_active() else 1)
         if drag_group is not None:
             if preview_value is None:
                 drag_source = (app.family, app.document.token if hasattr(app, 'document') else None)
@@ -351,7 +404,7 @@ def install(app, container):
             rate_display.set_visible_child_name('preview')
             slider.update_property([Gtk.AccessibleProperty.VALUE_TEXT], [f'{value} rpm'])
             return
-        # Keep the pointer's continuous position on the progressive scale.
+        # Keep the pointer's continuous position on the scale.
         # Reapplying the rounded RPM here makes its thumb jump at low speeds.
         if (value != getattr(app, 'motion_rpm', None)
                 or app.motion_rate_editing or app.motion_input_invalid):
@@ -435,16 +488,45 @@ def install(app, container):
             GLib.source_remove(app.motion_document_pending)
             app.motion_document_pending=0
     container.connect('unrealize',dispose)
+    def reverse_input(button):
+        reverse = button.get_active()
+        direction_icon.glyph_name = 'rotation-negative' if reverse else 'rotation-positive'
+        direction_icon.queue_draw()
+        if getattr(app, 'motion_syncing', False):
+            return
+        end_drag()
+        commit()
+        if app.motion_input_invalid or app.busy:
+            app.motion_syncing = True
+            button.set_active(not reverse)
+            app.motion_syncing = False
+            return
+        if not app.motion_rpm:
+            # At rest direction is a view choice, not a document change.
+            if getattr(app, 'tabs', None) and app.tabs.active:
+                app.tabs.active.view['reverse_at_zero'] = reverse
+            return
+        app.document.barrier()
+        apply_rate(_opposite_rpm(app.motion_rpm))
+        app.document.barrier()
+    direction.connect('toggled', reverse_input)
+
+    def step_speed(delta):
+        if app.motion_input_invalid:
+            return
+        magnitude = min(app.motion_rate_limits[1], max(0, abs(app.motion_rpm) + delta))
+        apply_rate(-magnitude if direction.get_active() else magnitude)
+
     for title, delta in [('−1', -1), ('+1', 1)]:
         step = Gtk.Button(label=title,css_classes=["flat","motion-step"])
         step.set_valign(Gtk.Align.CENTER)
         step.set_tooltip_text(f'Change input speed by {delta:+d} rpm')
-        step.connect('clicked', lambda _, d=delta: apply_rate(max(app.motion_rate_limits[0],
-            min(app.motion_rate_limits[1], (app.motion_rpm if hasattr(app, 'motion_rpm')
-                else 12*app.canvas.motion_speed) + d))))
-        row.insert_child_after(step,caption if delta<0 else rate_display)
+        step.connect('clicked', lambda _, d=delta: step_speed(d))
         if delta < 0:
-            slider_row.append(slider)
+            app.motion_minus = step
+        else:
+            app.motion_plus = step
+        row.insert_child_after(step,caption if delta<0 else rate_display)
     def update(*args):
         c = app.canvas
         plan = c.motion_plan
@@ -453,6 +535,9 @@ def install(app, container):
         reset.set_sensitive(c.design is not None and not app.busy)
         entry.set_sensitive(not app.busy)
         slider.set_sensitive(not app.busy)
+        direction.set_sensitive(not app.busy)
+        app.motion_minus.set_sensitive(not app.busy)
+        app.motion_plus.set_sensitive(not app.busy)
         phase.set_sensitive(available and any(plan.coordinate_rates.values())
                             and (plan.phase_limits is None or plan.phase_limits[1] > plan.phase_limits[0]))
         play.set_label('Pause' if c.motion_playing else 'Play')
@@ -480,9 +565,18 @@ def configure(app,values,specs):
   _,_,default,low,high,_=rpm_spec;app.motion_rate_limits=(low,high);app.motion_unit.set_text('rpm');app.motion_rpm=values.get('input_rpm',default)
   app.motion_speed_text._numeric_typed_text=None
   set_numeric_value(app.motion_speed_text,app.motion_rpm)
-  speed.set_range(scale_rpm(low),scale_rpm(high));speed.set_value(scale_rpm(app.motion_rpm))
+  tab = app.tabs.active if getattr(app,'tabs',None) else None
+  reverse = app.motion_rpm < 0 if app.motion_rpm else bool(tab and tab.view.get('reverse_at_zero'))
+  app.motion_direction.set_active(reverse)
+  speed.set_value(scale_rpm(app.motion_rpm))
   speed.update_property([Gtk.AccessibleProperty.VALUE_TEXT],[f'{app.motion_rpm} rpm'])
   classic=app.family=='differential' and values.get('configuration')=='classic'
   app.motion_caption.set_text('Carrier input speed' if classic else 'Input A speed' if app.family=='differential' else 'Input speed · stage 1' if app.family=='planetary' and values.get('variant') in ('two_stage','two_stage_double') else 'Sun input speed' if app.family=='wolfrom' else 'Input speed')
-  speed.set_tooltip_text('Signed carrier RPM; prescribe the side-speed difference independently in Motion.' if classic else 'Signed input A RPM; set input B independently in Motion.' if app.family=='differential' else 'Signed sun input RPM · −100,000 to +100,000. Positive is counterclockwise viewed from +Z toward XY; reversing input reverses all moving members. Zero stops every member.' if app.family=='wolfrom' else 'Actual input RPM · progressive scale 0–100,000. Also updates calculations and configuration. Use the arrows to adjust.')
+  speed.set_tooltip_text('Signed carrier RPM; prescribe the side-speed difference independently in Motion.' if classic else 'Signed input A RPM; set input B independently in Motion.' if app.family=='differential' else 'Signed sun input RPM · −100,000 to +100,000. Positive is counterclockwise viewed from +Z toward XY; reversing input reverses all moving members. Zero stops every member.' if app.family=='wolfrom' else 'Use the slider from 0 to 1,000 rpm. Type up to 100,000 rpm in the speed field.')
+  if getattr(app,'stage_ui',None) and app.stage_ui.rows:
+   app.motion_caption.set_text('Global input speed')
+   speed.set_tooltip_text('Signed input RPM at the first stage, about its local input axis.')
+  elif app.family=='planetary' and values.get('variant')=='mixed':
+   app.motion_caption.set_text('Input speed · stage 1')
+   speed.set_tooltip_text(f'Signed stage 1 input RPM · {low:+,g} to {high:+,g}. Positive is counterclockwise viewed from +Z.')
  app.motion_syncing=False

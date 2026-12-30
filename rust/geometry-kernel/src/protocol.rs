@@ -96,6 +96,8 @@ const SAMPLED_OPERATIONS: &[&str] = &[
     "enclose_numeric",
     "nominal_parallel_plan",
     "parallel_rates",
+    "mixed_train_plan",
+    "stage_chain_plan",
     "nominal_rack_plan",
     "rack_drive_dimensions",
     "construction_rack",
@@ -258,7 +260,7 @@ pub fn request(input: &Value) -> Result<Value> {
             .copied()
             .collect();
         return Ok(
-            json!({"protocol":1,"implementation":"Rust","phase":"in_progress","operations":operations,
+            json!({"protocol":1,"implementation":"Rust","phase":"in_progress","operations":operations,"end_recesses":true,
             "extended_precision_operations":ANALYTIC_OPERATIONS,"decimal_places":precision::DECIMAL_PLACES,
             "binary_operations":["solid_triangles","solid_stl","affine_poses","construction_worm","construction_harmonic","construction_rack","construction_bevel_pair","construction_hypoid","construction_face","bevel_spiral_stations","planar_circles","solid_rings","solid_faces_chunk","solid_triangles_chunk","solid_stl_chunk","preview_scene","web_mesh","collision_triangles"],"geometry_format":"ratiolab.geometry-buffer/1; JSON metadata and little-endian f64 coordinate blocks",
             "binary_format":"status byte; little-endian u32 count; f64 coordinates or 50-byte STL records",
@@ -304,6 +306,8 @@ pub fn request(input: &Value) -> Result<Value> {
             "construction_worm",
             "construction_harmonic",
             "nominal_parallel_plan",
+            "mixed_train_plan",
+            "stage_chain_plan",
             "nominal_rack_plan",
             "rack_drive_dimensions",
             "construction_rack",
@@ -347,6 +351,12 @@ pub fn request(input: &Value) -> Result<Value> {
     }
     if operation == "nominal_parallel_plan" {
         return crate::nominal::parallel(args);
+    }
+    if operation == "mixed_train_plan" {
+        return crate::mixed_train::plan(args);
+    }
+    if operation == "stage_chain_plan" {
+        return crate::stage_chain::plan(args);
     }
     if operation == "parallel_rates" {
         return crate::nominal::parallel_rates(args);

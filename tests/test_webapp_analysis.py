@@ -116,7 +116,7 @@ class AnalysisTests(unittest.TestCase):
         schema = self.call('search_schema')
         self.assertTrue(schema['quick']['radial'])
         self.assertIn('spur', [v['value'] for v in schema['quick']['variants']])
-        request = dict(ratio='5:1', variants=['spur'], limits={'diameter': 165.4})
+        request = dict(ratio='5:1', variants=['spur'], limits={'diameter': 165.4}, vary_dimensions=False)
         result = self.call('search_quick', **request)
         proposal = result['data']['proposals'][0]
         self.assertEqual((proposal['ratio'], proposal['values']['sun'], proposal['values']['planet']), (5, 18, 27))
@@ -136,6 +136,129 @@ class AnalysisTests(unittest.TestCase):
             self.call('search_apply', **selection)
         with self.assertRaisesRegex(ValueError, 'assembly size limits'):
             self.call('search_quick', **dict(request, limits={'x': 166}))
+
+    def test_advanced_fixed_io_and_components_at_real_diameter(self):
+        from search_assembly import panel_options
+        source = self.source('cycloidal')
+        requested = dict(io_scheme='eccentric_ring_output', output_pin_sleeve='sleeved')
+        form = self.call('search_schema', variants=['single'], draft=requested, advanced=True)
+        options = panel_options(form['construction_fields'])
+        self.assertEqual(options['output_pin_sleeve'], 'sleeved')
+        self.assertNotIn('ring_roller_bearing', options)
+        self.assertNotIn('bearing_mode', options)
+        args = dict(variant='single', construction=options, grids={'pins':[26]},
+                    settings=dict(target=26, direction='same', max_diameter=100))
+        result = self.call('search', **args)
+        row, = result['data']['proposals']
+        self.assertEqual(row['ratio'], 26)
+        self.assertEqual(dict(row['comparison']['components'])['Output pin sleeves'], source.values['output_count'])
+        self.assertEqual(source.values['pins'], 16)
+        answer = self.call('search_apply', query_id=result['query_id'], proposal_index=0)
+        self.assertIn('schema', answer)
+        self.assertEqual(answer['values'], row['values'])
+        self.assertEqual(row['values']['io_scheme'], requested['io_scheme'])
+        singleton = self.call('search', **dict(args, grids={}, settings={'target':16}))
+        point, = singleton['data']['proposals']
+        self.assertEqual(point['values']['pins'], source.values['pins'])
+        self.assertEqual(point['values']['output_pin_sleeve'], 'sleeved')
+        diameter = row['comparison']['diameter_mm']
+        args['settings']['max_diameter'] = diameter - 0.01
+        self.assertFalse(self.call('search', **args)['data']['proposals'])
+        wrong_seat = dict(options, eccentric_bushing='GSM-0810-05')
+        no_fit = self.call('search', **dict(args, construction=wrong_seat, settings={'target':26}))
+        self.assertFalse(no_fit['data']['proposals'])
+        self.assertEqual(no_fit['data']['exclusions']['invalid geometry'], 1)
+        self.assertEqual(self.engine.design.values, source.values)
+        with self.assertRaisesRegex(ValueError, 'construction settings'):
+            self.call('search', **dict(args, construction=dict(options, bearing_mode='shaft')))
+        with self.assertRaisesRegex(ValueError, 'construction settings'):
+            self.call('search_quick', ratio='26', variants=['single'], construction=requested)
+
+    def test_both_search_modes_offer_only_single_stages(self):
+        for family in ('planetary', 'parallel'):
+            singles = ['spur','helical','double']
+            self.source(family)
+            choices = self.call('search_schema')['quick']['variants']
+            self.assertEqual([row['value'] for row in choices], singles)
+            self.assertEqual({row['stages'] for row in choices}, {1})
+            for old in geometry.VARIANTS[family].keys() - set(singles):
+                with self.subTest(family=family, variant=old):
+                    with self.assertRaises(ValueError):
+                        self.call('search_schema', variants=[old], advanced=True)
+                    with self.assertRaises(ValueError):
+                        self.call('search_quick', ratio='4', variants=['spur',old])
+                    with self.assertRaises(ValueError):
+                        self.call('search', grids={'module':[2]}, variant=old)
+            self.source(family, variant='two_stage')
+            self.assertFalse(self.call('search_schema')['supported'])
+            with self.assertRaisesRegex(ValueError, 'single stage'):
+                self.call('search_quick', ratio='4', variants=['spur'])
+            with self.assertRaisesRegex(ValueError, 'single stage'):
+                self.call('search', grids={'module':[2]}, variant='spur')
+        self.source('cycloidal')
+        choices = self.call('search_schema')['quick']['variants']
+        self.assertEqual([row['value'] for row in choices], ['single','dual'])
+
+    def test_automatic_teeth_keep_the_selected_external_shaft_profile(self):
+        self.source('planetary')
+        variants = ['spur','helical','double']
+        form = self.call('search_schema', variants=variants, draft={
+            'io_scheme':'ring_carrier_sun', 'output_shaft_profile':'d_shaft'})
+        self.assertEqual(list(form['eligible_variants']), variants)
+        from search_assembly import panel_options
+        run = self.call('search_quick', ratio='+4:3', variants=variants,
+                        construction=panel_options(form['construction_fields']), vary_dimensions=False)
+        self.assertEqual(list(run['data']['variants']), variants)
+        self.assertTrue(run['data']['proposals'])
+        for row in run['data']['proposals']:
+            self.assertEqual(row['values']['output_shaft_profile'], 'd_shaft')
+            self.assertIn(row['values']['variant'], variants)
+
+    def test_easy_selects_real_catalog_supports_and_keeps_user_io(self):
+        source = self.source('planetary')
+        result = self.call('search_quick', variants=['spur'], construction={'io_scheme':'sun_carrier_ring'},
+                           ratio='+5:1', limits={'diameter':165.4}, vary_dimensions=False)
+        proposal = result['data']['proposals'][0]
+        self.assertEqual(proposal['values']['io_scheme'], 'sun_carrier_ring')
+        parts = proposal['comparison']['components']
+        self.assertTrue(parts)
+        checked = geometry.generate('planetary', proposal['values'])
+        from search_assembly import fitted_components
+        self.assertEqual(parts, fitted_components(checked))
+        self.assertEqual(source.values['bearing_mode'], 'manual')
+        alternate = self.call('search_quick', variants=['spur'], construction={'io_scheme':'ring_sun_carrier'},
+                              ratio='-1:3', limits={}, vary_dimensions=False)
+        self.assertTrue(alternate['data']['proposals'])
+        for row in alternate['data']['proposals']:
+            self.assertLess(row['ratio'], 0)
+            self.assertEqual(row['values']['io_scheme'], 'ring_sun_carrier')
+            self.assertEqual(row['values']['bearing_mode'], 'manual')
+
+    def test_quick_compact_default_proposal_lists_and_applies_actual_dimensions(self):
+        design = self.source('cycloidal')
+        before = deepcopy(design.values)
+        schema = self.call('search_schema')
+        sizes = {s['key']: s for s in schema['variables'] if s['size_parameter']}
+        self.assertEqual(set(sizes), {'radius', 'width', 'eccentric', 'pin_radius', 'output_pin', 'output_radius'})
+        self.assertEqual(tuple(sizes['radius']['initial_range']), (10, 40, 7.5))
+        request = dict(ratio='25:1', variants=[before['variant']], limits={'diameter': 50})
+        result = self.call('search_quick', **request)
+        p = result['data']['proposals'][0]
+        self.assertEqual(result['data']['settings']['ranking'], 'compact')
+        changes = {title: (old, new) for title, old, new in p['dimension_changes']}
+        for key, spec in sizes.items():
+            self.assertEqual(changes[spec['label']], (before[key], p['values'][key]))
+        self.assertEqual(p['ratio'], -25)
+        self.assertAlmostEqual(p['comparison']['diameter_mm'], 38)
+        self.assertTrue(any(abs(row['comparison']['diameter_mm']-42)<1e-8 for row in result['data']['proposals']))
+        selection = dict(query_id=result['query_id'], proposal_index=0)
+        self.assertGreater(self.call('search_preview', **selection)['candidate']['triangle_count'], 0)
+        self.assertEqual(self.call('search_apply', **selection)['values'], p['values'])
+        self.assertEqual(self.engine.design.values, before)
+        fixed = self.call('search_quick', **request, vary_dimensions=False)
+        self.assertFalse(fixed['data']['proposals'])
+        with self.assertRaisesRegex(ValueError, 'construction settings'):
+            self.call('search_quick', **request, vary_dimensions='false')
 
     def test_finite_search_matches_canonical_and_apply_revalidates_without_mutation(self):
         design = self.source()
@@ -160,7 +283,9 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(application['values'], result['data']['proposals'][1]['values'])
         self.assertEqual(application['changes'], {'wheel': 62})
         self.assertEqual(design, original)
-        partial = self.call('search', grids={'wheel':[62,60]}, settings=dict(settings, max_candidates=1))
+        # A partial search must still permit Apply. The closer, changed wheel
+        # comes second in the input list and is tried first by the planner.
+        partial = self.call('search', grids={'wheel':[60,62]}, settings=dict(settings, target=3.1, max_candidates=1))
         self.assertFalse(partial['data']['complete'])
         self.assertIn('candidate budget', partial['data']['reason'])
         self.assertEqual(partial['data']['visited'],1)
@@ -177,11 +302,22 @@ class AnalysisTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '100 results'):
             self.call('search', grids={'wheel':[60]}, settings=dict(max_results=101))
 
+    def test_advanced_large_grid_coverage_survives_browser_number_precision(self):
+        self.source('parallel')
+        grids = dict(pinion='12:100:1', wheel='22:200:1', width='1:10.98:0.01', module='0.1:1.098:0.001',
+                     pressure='15:24.98:0.01', profile_shift='-0.5:0.498:0.001', center_extra='0:0.998:0.001')
+        data = self.call('search', grids=grids, settings=dict(target=36, direction='same',max_candidates=1))['data']
+        total = 89*179*999**5
+        self.assertGreater(total, 2**53-1)
+        self.assertNotEqual(int(float(total)), total)
+        self.assertTrue(data['complete'])
+        self.assertEqual(data['generated'], 0)
+        self.assertEqual(data['exact_counts'], dict(total=str(total),covered=str(total),pruned=str(total)))
+
     def test_joined_search_apply_returns_only_revalidated_editor_changes(self):
         cases = [('parallel', 'double', 'wheel', 62),
                  ('internal', 'double', 'wheel', 68),
-                 ('planetary', 'double', 'width', 11),
-                 ('planetary', 'two_stage_double', 'width', 11)]
+                 ('planetary', 'double', 'width', 11)]
         for family, variant, key, value in cases:
             with self.subTest(family=family, variant=variant):
                 design = self.source(family, variant=variant, double_style='joined',
@@ -354,7 +490,7 @@ class AnalysisTests(unittest.TestCase):
         query = self.call('documents')
         source_id = self.engine.design_id
         for kwargs in [dict(rpm_patch={'module':2}),dict(rpm_patch={'input_b_rpm':1}),dict(rpm_patch={'input_rpm':True}),
-                       dict(rpm_patch={'input_rpm':-1}),dict(parameters=dict(design.values,module=3)),dict(parameters={'input_rpm':3})]:
+                       dict(rpm_patch={'input_rpm':-100001}),dict(parameters=dict(design.values,module=3)),dict(parameters={'input_rpm':3})]:
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError): self.call('rates',phase=2.,**kwargs)
             self.assertIs(self.engine.design,design)
             self.assertEqual(self.engine.design_id,source_id)
@@ -367,9 +503,12 @@ class AnalysisTests(unittest.TestCase):
             self.call('query_export',query_id=query['query_id'],format='json')
 
     def test_pick_real_facets_hole_section_transform_and_surface_distance(self):
+        from rust_surfaces import surface, surface_cache_info
         design = self.source('spur')
         original = deepcopy(design)
-        triangles = component_geometry.triangles(design.parts[0])
+        part = component_geometry.displayed_part(design, 0)
+        snapshot = surface(part)
+        triangles = component_geometry.triangles(part)
         top = max(q[2] for t in triangles for q in t)
         # Ray through a real facet centroid must hit the same canonical surface;
         # through the central bore it must pass through without an invented cap.
@@ -377,7 +516,9 @@ class AnalysisTests(unittest.TestCase):
         point = tuple(sum(q[k] for q in triangle)/3 for k in range(3))
         origin = [point[0],point[1],top+10]
         native = component_geometry.pick(origin,(0,0,-1),[(0,triangles)])
+        hits = surface_cache_info()['hits']
         result = self.call('pick',ray_origin=origin,ray_direction=[0,0,-1],visible_indices=[0])
+        self.assertGreater(surface_cache_info()['hits'], hits)
         self.assertEqual(result['hit']['source_index'],native[0])
         self.assertEqual(result['hit']['point'],native[1])
         self.assertEqual(result['hit']['triangle'],native[2])
@@ -394,12 +535,12 @@ class AnalysisTests(unittest.TestCase):
             self.assertAlmostEqual(a,b,places=10)
         distance = self.call('surface_distance',points=[native[1],moved['hit']['point']])
         self.assertAlmostEqual(distance['distance_mm'],component_geometry.distance(native[1],moved['hit']['point']))
-        self.assertEqual(set(self.engine.surfaces),{0})
+        self.assertIs(surface(component_geometry.displayed_part(design, 0)), snapshot)
         self.assertEqual(design,original)
         with self.assertRaisesRegex(ValueError,'rigid'):
             self.call('pick',ray_origin=origin,ray_direction=[0,0,-1],visible_indices=[0],matrices=[dict(index=0,matrix=[2 if i in (0,5,10,15) else 0 for i in range(16)])])
-        self.source('harmonic')
-        self.assertEqual(self.engine.surfaces,{})
+        harmonic = self.source('harmonic')
+        self.assertIsNot(surface(component_geometry.displayed_part(harmonic, 0)), snapshot)
         with self.assertRaisesRegex(ValueError,'nonrigid'):
             self.call('pick',ray_origin=[0,0,100],ray_direction=[0,0,-1],visible_indices=[0],animated=True)
         nominal = self.call('pick',ray_origin=[0,0,100],ray_direction=[0,0,-1],visible_indices=[0])
@@ -418,8 +559,14 @@ class AnalysisTests(unittest.TestCase):
                             ('search',dict(grids={'module':[2]},settings={'max_xyz':[True,100,100]}))]:
             with self.subTest(method=method,args=args),self.assertRaises(ValueError): self.call(method,**args)
         self.assertEqual(self.engine.query['query_id'],second['query_id'])
+        old_id = self.engine.design_id
         self.call('clear')
-        self.assertIsNone(self.engine.query);self.assertEqual(self.engine.surfaces,{})
+        self.assertIsNone(self.engine.query)
+        self.assertIsNone(self.engine.design)
+        self.assertIsNone(self.engine.plan)
+        with self.assertRaisesRegex(web.BridgeError, 'active design_id'):
+            self.engine.call('pick', dict(design_id=old_id, ray_origin=[0,0,100],
+                                          ray_direction=[0,0,-1], visible_indices=[0]))
         self.source('spur');self.call('documents')
         with self.assertRaises(ValueError):self.engine.call('generate',dict(family='spur',parameters={'module':-1}))
         self.assertIsNone(self.engine.design);self.assertIsNone(self.engine.query)

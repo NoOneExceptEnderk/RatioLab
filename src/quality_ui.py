@@ -139,6 +139,7 @@ def open_quality(app, *, host=None, container=None):
             app.apply_design(candidate,candidate.values,None,reuse_scene=not changed_preview,prepared_scene=scene)
             app.project_changed('surface-quality')
             app.components.refreshed(candidate)
+            app.gear_measurement.refreshed(candidate)
             app.components.selected=selected;app.canvas.selected_indices=selected
             app.components.clear_points();app.components.cache={};app.components.update()
             if embedded:

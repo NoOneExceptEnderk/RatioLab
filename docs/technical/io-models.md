@@ -10,8 +10,8 @@ The **Drive · input and output** panel selects which members drive the mechanis
 
 | Family | Adaptation of alternative arrangements |
 |---|---|
-| Planetary, including double-helical | Shafts and retainers that assumed a fixed ring are removed; independent hubs for the sun, carrier and ring. Carrier passages leave the central shaft clear. Old covers that would intersect the new mounts are removed |
-| Two-stage planetary | Output of the first stage and input of the second connected by two hubs and an intermediate plate: the connection changes with the selected members. External mounts and fixed members remain independent |
+| Conventional planetary, including double-helical | Shafts and retainers that assumed a fixed ring are removed; independent hubs for the sun, carrier and ring. Carrier passages leave the central shaft clear. Old covers that would intersect the new mounts are removed |
+| Conventional two-stage planetary | Output of the first stage and input of the second connected by two hubs and an intermediate plate: the connection changes with the selected members. External mounts and fixed members remain independent |
 | Single-/double-disc cycloidal | The ring wall spans the disc stack. Plain pins are integral circular lobes. Optional roller bearings use pockets. Ring output uses the solid ring and leaves the external support and frame attachment to CAD |
 | Harmonic, cup/flat cup/hat | Flexspline mount only on the bottom/diaphragm or rigid flange; generator shaft and annular ring mount on the open side. The flexible toothed part is not treated as a rigid hub |
 
@@ -29,6 +29,10 @@ Hubs touch the face of the indicated member or occupy its bore as a nominal shaf
 When you choose a new arrangement with adapted mounts, **Supports** is enabled to show them. You can hide them again. Preview, STEP, STL and bill of materials use the same solids; JSON and metadata retain the existing arrangement identifiers. The JSON report contains `mount_interfaces`, with member, role, supporting part, axis and dimensions; `interstage_mounting` describes the connection between the two stages.
 
 Alternative planetary and cycloidal arrangements use manual shaft dimensions. The panel provides a button for switching to manual dimensions. Cycloidal ring rollers are selected independently in Assembly.
+
+[Mixed multistage](mixed.md) uses fixed member roles: sun to carrier with the
+ring fixed, or pinion to wheel. It connects each stage to the next by a
+nominal solid or hollow shaft.
 
 <a id="limiti-meccanici"></a>
 

@@ -8,14 +8,14 @@ for this guide, so you can start with a complete design.
 [Download the planetary project](../../examples/planetary-browser-guide.config.json)
 or [open the web app](https://ratiolab.dev/app/).
 
-![Generated top-view profiles of an 18-tooth sun, three 18-tooth planets and a 54-tooth internal ring. Supporting parts are hidden.](../../assets/planetary-guide.svg)
+![Generated top-view profiles of an 18-tooth sun, three 18-tooth planets and a 54-tooth internal ring. Supporting parts are hidden.](../../website/assets/planetary-guide.svg)
 
 ## Open the example
 
-1. Download the project JSON using the link above.
-2. Open RatioLab in your browser, or launch the desktop app.
-3. In the browser, choose **Project → Open project…** and select the JSON file.
-   On desktop, use **Open project**. Save any existing work before replacing it.
+1. Download the project JSON using the link above. If GitHub displays the file,
+   choose **Download raw file**.
+2. Open RatioLab in your browser or on desktop. Save any work in progress.
+3. Choose **File → Open project…** and select the saved `.json` file.
 4. Inspect the generated planetary assembly. The illustration above hides the
    supporting parts to make the gear profiles easier to see; the project retains
    the complete model.

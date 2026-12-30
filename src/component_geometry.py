@@ -62,6 +62,11 @@ def explosion_layout(boxes, family, *, shaft_stack=None, axis=None):
 
 def preview_explosion_layout(design, boxes):
     """Return full offsets, the clearance step, and the views that can open gradually."""
+    if design.family == 'planetary' and design.values.get('variant') == 'mixed':
+        # Whole stages translate as rigid units along Z; the entry minimum is
+        # zero so the playback separates continuously along the shafts.
+        offsets = _mixed_stage_offsets(design.parts, boxes)
+        return offsets, 0., (0, 1, 2, 3)
     shaft_stack = None
     gradual = False
     if (design.family == 'cycloidal' and design.values.get('variant') == 'dual'
@@ -191,6 +196,45 @@ def _planetary_stage_offsets(parts, boxes, clear):
         for index,group in enumerate(groups):
             combined.setdefault(root(index), []).extend(group)
         groups = list(combined.values())
+
+
+def _mixed_stage_offsets(parts, boxes):
+    """Rigid per-stage Z translations for a mixed multistage train.
+
+    Parts never separate inside a stage. The clearance derives from the stage
+    envelopes so successive envelopes end separated by it, and a spanning
+    shaft overlap only adds to the step, keeping the offsets strictly
+    increasing along the shaft. A single-stage train gets no artificial
+    interstage gap: every offset stays zero.
+    """
+    groups = {}
+    for index, part in enumerate(parts):
+        stage = part.port.get('stage') if part.port else None
+        groups.setdefault(stage, []).append(index)
+    order = sorted(key for key in groups if key is not None)
+    offsets = [(0., 0., 0.) for _ in parts]
+    if not order:
+        return tuple(offsets)
+    envelopes = {stage: (min(boxes[i][0][2] for i in groups[stage]),
+                         max(boxes[i][1][2] for i in groups[stage]))
+                 for stage in order}
+    low = min(env[0] for env in envelopes.values())
+    high = max(env[1] for env in envelopes.values())
+    clearance = max(.01, .04 * (high - low))
+    shifts = {order[0]: 0.}
+    for previous, current in zip(order, order[1:]):
+        overlap = max(0., envelopes[previous][1] - envelopes[current][0])
+        shifts[current] = shifts[previous] + clearance + overlap
+    # Keep the exploded stack centred on the nominal envelope, as the legacy
+    # layout does.
+    exploded_low = min(envelopes[stage][0] + shifts[stage] for stage in order)
+    exploded_high = max(envelopes[stage][1] + shifts[stage] for stage in order)
+    recenter = ((exploded_low - low) + (exploded_high - high)) / 2
+    for stage in order:
+        shift = shifts[stage] - recenter
+        for index in groups[stage]:
+            offsets[index] = (0., 0., shift)
+    return tuple(offsets)
 
 
 def _matching_bore(a, b):

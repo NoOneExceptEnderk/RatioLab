@@ -10,6 +10,7 @@ import gui_workflow
 import mcp_clients
 import mcp_registration
 import workspace_ui
+from language_ui import accessible_label
 from ui_language import catalog
 from keyboard_shortcuts import COMMANDS, PRESETS, BindingError, label, preset_bindings
 from mouse_navigation import PROFILES, SUMMARIES
@@ -41,7 +42,7 @@ class Controller:
         header.append(Gtk.Label(label='Settings', xalign=0, hexpand=True,
                                 css_classes=['step-title']))
         close = Gtk.Button(label='×', tooltip_text='Close dialog', css_classes=['flat'])
-        close.update_property([Gtk.AccessibleProperty.LABEL], ['Close dialog'])
+        accessible_label(app, close, 'Close dialog')
         close.connect('clicked', lambda *_: dialog.response(Gtk.ResponseType.CLOSE))
         header.append(close)
         handle = Gtk.WindowHandle()
@@ -164,6 +165,15 @@ class Controller:
         page.append(Gtk.Separator())
         self.text_size = self._mirror_choice(self.app.text_size, ['100%', '125%', '150%'])
         self._row(page, 'Text size', self.text_size)
+        self.animations = gui_workflow.choice_dropdown(['Enabled', 'Disabled', 'Follow system'])
+        self.animations.set_selected(app_paths.ANIMATION_MODES.index(self.app.workspace_preferences['animations']))
+        self.animations.connect('notify::selected', self._animations_changed)
+        self._row(page, 'Interface animations', self.animations)
+
+    def _animations_changed(self, widget, *_):
+        mode = app_paths.ANIMATION_MODES[widget.get_selected()]
+        workspace_ui.apply_animations(self.app, mode)
+        workspace_ui.save_ui_preference(self.app, animations=mode)
 
     def _controls(self):
         app = self.app
@@ -250,12 +260,15 @@ class Controller:
         self.reset_all.set_sensitive(not keyboard.recording)
         self.preset.set_selected(self.preset_codes.index(keyboard.config['preset']))
         language = self.app.language.language
+        change_shortcut = translate('Change shortcut', language)
         defaults = preset_bindings(keyboard.config['preset'])
         for command, button in self.shortcut_buttons.items():
             values = keyboard.config['bindings'][command]
             text = label(values)
             button.get_child().set_text(text or '—')
-            button.set_tooltip_text('Change shortcut'+'\n'+text)
+            # Only the heading is a message; key names such as Home are literal.
+            button._ratiolab_literal_tooltip = True
+            button.set_tooltip_text(change_shortcut + '\n' + text)
             button.update_property([Gtk.AccessibleProperty.LABEL], [translate(COMMANDS[command], language)+': '+(text or '—')])
             if values != defaults[command]:button.add_css_class('custom-binding')
             else:button.remove_css_class('custom-binding')
@@ -328,7 +341,8 @@ class Controller:
         workspace.append(heading)
         folder = Gtk.Box(spacing=10)
         self.mcp_path = Gtk.Entry(editable=False, hexpand=True, placeholder_text='No folder selected')
-        self.mcp_path.update_property([Gtk.AccessibleProperty.LABEL], ['MCP workspace'])
+        self.mcp_path._ratiolab_literal_tooltip = True
+        accessible_label(self.app, self.mcp_path, 'MCP workspace')
         folder.append(self.mcp_path)
         self.mcp_browse = Gtk.Button(label='Change folder…')
         self.mcp_browse.connect('clicked', self._choose_mcp_workspace)

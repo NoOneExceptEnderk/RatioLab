@@ -44,6 +44,8 @@ class CustomThemeGuiTests(unittest.TestCase):
         self.assertTrue(wait_until(lambda:app.project_title.get_style_context().lookup_color('rl_accent')[1].red > .7))
         color = app.project_title.get_style_context().lookup_color('rl_accent')[1]
         self.assertAlmostEqual(color.red, 188/255, delta=.01)
+        # capture_png is synchronous only after GTK allocates the framebuffer.
+        self.assertTrue(wait_until(lambda: app.canvas.get_width() > 0 and app.canvas.get_height() > 0))
         captured=[];app.canvas.capture_png(lambda data,error:captured.append((data,error)))
         self.assertEqual(len(captured),1);self.assertIsNone(captured[0][1])
         surface=cairo.ImageSurface.create_from_png(BytesIO(captured[0][0]));raw=bytes(surface.get_data())
@@ -127,6 +129,16 @@ for w in a.get_windows():w.destroy()
         self.assertFalse(editor.active);self.assertIsNone(editor.file_dialog)
         self.assertIsNone(app.settings.dialog);self.assertFalse(app.settings.handlers)
 
+    def test_cancel_before_first_frame_releases_theme_export_picker(self):
+        app, editor = self.open_editor()
+        editor.choose_file(True)
+        page = editor.file_page.weak_ref()
+        chooser = editor.file_dialog.weak_ref()
+        editor.retire_file_dialog()
+        self.assertTrue(wait_until(lambda: page() is None and chooser() is None),
+                        'Cancelled theme export kept the page or file chooser alive')
+        self.assertTrue(app.settings.dialog.get_mapped())
+
     def test_embedded_file_selection_imports_and_parent_destroy_retires_pending_chooser(self):
         app, editor = self.open_editor()
         config = themes.defaults();config['active']['light'] = 'warm'
@@ -159,6 +171,8 @@ for w in a.get_windows():w.destroy()
         self.assertIsNotNone(editor.file_dialog)
         app.win.destroy();pump(.1)
         self.assertFalse(editor.active);self.assertIsNone(editor.file_dialog)
+        self.assertFalse([w for w in Gtk.Window.list_toplevels() if w.get_mapped()],
+                         'Closing a pending theme chooser left a window behind')
 
     def test_native_color_palette_closes_with_settings_without_an_orphan_or_document_edit(self):
         app, editor = self.open_editor()

@@ -11,9 +11,28 @@
 .tool-note {font-size:calc(11px * var(--text-scale,1));color:#acb9c9;line-height:1.5;overflow-wrap:anywhere;}
 .tool-actions {display:flex;gap:6px;flex-wrap:wrap;}
 .inspection-panel {container: analysis-dock / size;}
-.tool-run-actions {display:grid;gap:6px;position:sticky;bottom:0;padding:8px 0;background:var(--rl-surface,var(--panel,#242b34));border-top:1px solid var(--line);z-index:1;}
-@container analysis-dock (max-height: 235px) {
+/* A multiline footer can extend below the fold, but never over the last
+   80px of working space. It scrolls fully into view at the end of the form. */
+.tool-run-actions {display:grid;gap:6px;position:sticky;top:80px;bottom:0;padding:8px 0;background:var(--rl-surface,var(--panel,#242b34));border-top:1px solid var(--line);z-index:1;}
+/* Let the button groups share rows at large text sizes, using only spare
+   preview width. Keep the existing maximum width on narrow screens. */
+.tool-dock:not(.expanded):has(.inspection-panel:not([hidden]) > .analysis-tool) {width:clamp(340px,21rem,36%);}
+/* Keep the action pairs together without taking space from the fields above. */
+@container analysis-dock (width < 24rem) and (height < 18rem) {
+  .tool-run-actions {gap:4px;padding-block:4px;}
+  .tool-run-actions .tool-actions {gap:4px;}
+  .tool-run-actions button {padding-block:3px;overflow-wrap:anywhere;}
+  .tool-run-actions .tool-actions + .tool-actions button {padding-inline:2px;}
+  /* Switching to Advanced focuses the target above the sticky run and apply rows. */
+  #search-target {scroll-margin-bottom:min(10rem,calc(100cqh - 3rem));}
+}
+/* Allow short pairs to stay visible on a low panel. A proposal with a
+   summary or an extra Apply action may need the full scrolling area. */
+@container analysis-dock (height < 170px) {
   .tool-run-actions {position:static;}
+}
+@container analysis-dock (width < 24rem) and (height <= 235px) {
+  .tool-run-actions:has(#search-apply,#backlash-apply) {position:static;}
 }
 .tool-form>h4 {font-size:inherit;margin:8px 0 0;}
 .tool-field [aria-invalid=true] {border-color:var(--error,#d78870);}

@@ -1,4 +1,5 @@
 """Portable website integration checks: canonical sources, privacy and release failure safety."""
+import contextlib
 import copy
 import hashlib
 import io
@@ -6,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,8 +16,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
+from urllib.response import addinfourl
 from xml.etree import ElementTree as ET
 
 from markdown_it import MarkdownIt
@@ -27,7 +30,7 @@ import build
 import webapp_build
 from seo import HOME_DESCRIPTION, HOME_TITLE, IMAGE, IMAGE_ALT, ORIGIN, canonical, json_script, metadata
 from releases import REPOSITORY, asset_names, cache_document, fetch_latest, load_cache, validate_release
-from render_docs import DOCUMENTS, render_markdown, rewrite_url
+from render_docs import BY_SOURCE, DOCUMENTS, render_markdown, rewrite_url
 
 FIXTURE = json.loads((WEBSITE / 'tests/fixtures/github-release.json').read_text())
 
@@ -136,6 +139,34 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(rewrite_url('../mcp.md#start-the-server', 'technical/worm.md', 'docs/technical/worm/index.html'), '../../mcp/index.html#start-the-server')
         self.assertEqual(rewrite_url(REPOSITORY + '/blob/main/docs/technical/strain-wave.md', 'user-guide.md', 'docs/user-guide/index.html'), '../technical/strain-wave/index.html')
 
+    def test_tutorial_images_resolve_in_repository_and_on_site(self):
+        parser = MarkdownIt('commonmark', {'html': False}).enable('table')
+        for family, slug in [('planetary', 'planetary-gear-generator'), ('cycloidal', 'cycloidal-drive-generator')]:
+            with self.subTest(family=family):
+                document = BY_SOURCE[f'tutorials/{slug}.md']
+                path = REPO / 'docs' / document.source
+                source = path.read_text(encoding='utf-8')
+                image = family + '-guide.svg'
+                repo = Content(parser.render(source))
+                targets = [(path.parent / attrs['src']).resolve() for tag, attrs in repo.tags if tag == 'img']
+                self.assertEqual(targets, [WEBSITE / 'assets' / image])
+                self.assertTrue(targets[0].is_file())
+                self.assertIn(image, build.STATIC_ASSETS)
+
+                body, _ = render_markdown(source, document.source, document.route)
+                site = Content(body)
+                self.assertEqual([a['src'] for tag, a in site.tags if tag == 'img'], ['../../../assets/' + image])
+                project = family + '-browser-guide.config.json'
+                downloads = [(a['href'], a['download']) for tag, a in site.tags if tag == 'a' and 'download' in a]
+                self.assertEqual(downloads, [('../../../examples/' + project, project)])
+
+    def test_only_allowlisted_tutorial_images_are_localized_from_website_assets(self):
+        doc = BY_SOURCE['tutorials/planetary-gear-generator.md']
+        for name, expected in [('planetary-guide.svg', '../../../assets/planetary-guide.svg'),
+                               ('other-guide.svg', REPOSITORY + '/blob/main/website/assets/other-guide.svg')]:
+            url = '../../website/assets/' + name + '?v=2#profile'
+            self.assertEqual(rewrite_url(url, doc.source, doc.route), expected + '?v=2#profile')
+
 
 class ReleaseTests(unittest.TestCase):
     def test_public_stable_assets_are_taken_from_api_not_inferred_links(self):
@@ -188,6 +219,24 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fetch_latest(lambda *_args, **_kwargs: Response(b' ' * 2_000_001))
 
+    def test_metadata_redirect_is_rejected_without_forwarding_ci_token(self):
+        requests = []
+
+        def redirect(request):
+            requests.append(request)
+            response = addinfourl(io.BytesIO(), {'Location': 'https://example.org/other'}, request.full_url, 302)
+            response.msg = 'Found'
+            return response
+
+        with patch('urllib.request.HTTPSHandler.https_open', side_effect=redirect), \
+                self.assertRaises(HTTPError) as error:
+            fetch_latest(token='fixture')
+        error.exception.close()
+        self.assertEqual(error.exception.code, 302)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0].get_header('Authorization'), 'Bearer fixture')
+        self.assertNotIn('Authorization', requests[0].headers)
+
 
 class ComposedSiteFixture(unittest.TestCase):
     @classmethod
@@ -211,7 +260,7 @@ class ComposedSiteFixture(unittest.TestCase):
         for name in ('rust-kernel.md', 'curved-cad-prototype.md', 'curved-cylindrical-cad.md',
                      'mathematical-cad-contract.md', 'cad-recipe.schema.json', 'parallel.md',
                      'rack.md', 'bevel-pair.md', 'hypoid.md', 'face-gears.md',
-                     'rust-new-families.md', 'variants.md'):
+                     'rust-new-families.md', 'variants.md', 'stage-chain.md'):
             shutil.copyfile(REPO / 'docs/technical' / name, cls.web_root / 'docs/technical' / name)
         (cls.web_root / 'rust').symlink_to(REPO / 'rust', target_is_directory=True)
         # Exercise the actual prebuilt Wasm and locked notice inventory while
@@ -237,6 +286,32 @@ class ComposedSiteFixture(unittest.TestCase):
 
 
 class BuildTests(ComposedSiteFixture):
+    def test_ci_build_uses_step_token_only_for_release_lookup(self):
+        key = 'RATIOLAB_CI_GITHUB_TOKEN'
+        token = 'temporary-site-test-value'
+
+        def github(request):
+            self.assertEqual(request.full_url, 'https://api.github.com/repos/NoOneExceptEnderk/RatioLab/releases/latest')
+            if request.get_header('Authorization') != 'Bearer ' + token:
+                raise HTTPError(request.full_url, 403, 'rate limit exceeded', {}, None)
+            self.assertNotIn(key, os.environ)
+            response = addinfourl(io.BytesIO(json.dumps(FIXTURE).encode()), {}, request.full_url, 200)
+            response.msg = 'OK'
+            return response
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {key: token}), \
+                patch('urllib.request.HTTPSHandler.https_open', side_effect=github) as transport, \
+                patch('build.atomic_text') as write, contextlib.redirect_stdout(io.StringIO()) as log:
+            output = Path(directory) / 'site'
+            with patch.object(sys, 'argv', ['build.py', '--output', str(output)]):
+                build.main()
+            transport.assert_called_once()
+            self.assertNotIn(key, os.environ)
+            self.assertEqual(json.loads(log.getvalue())['version'], '0.1.3')
+            self.assertEqual(json.loads(write.call_args.args[1])['release'], validate_release(FIXTURE).payload)
+            self.assertNotIn(token, log.getvalue() + write.call_args.args[1])
+            self.assertFalse(any(token.encode() in p.read_bytes() for p in output.rglob('*') if p.is_file()))
+
     def test_offline_site_allowlist_links_search_and_static_asset_integrity(self):
         before = hashes(WEBSITE / 'assets')
         with tempfile.TemporaryDirectory() as directory:
@@ -536,6 +611,29 @@ class BuildTests(ComposedSiteFixture):
             self.assertIn('Free, <strong>open-source gear and reducer generator.', home)
             self.assertIn('Set dimensions, preview motion and export STEP or STL.', home)
             build.validate_output(output)
+
+    def test_home_and_browser_social_previews_match_workspace_png(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'site'
+            build.build(offline=True, output=output, web_runtime_dir=self.runtime)
+            png = (output / 'assets/workspace.png').read_bytes()
+            self.assertEqual(png[12:16], b'IHDR')
+            width, height = struct.unpack_from('>II', png, 16)
+            self.assertEqual(IMAGE, ORIGIN + '/assets/workspace.png?v=' + hashlib.sha256(png).hexdigest()[:16])
+            expected = (
+                ('property', 'og:image', IMAGE),
+                ('property', 'og:image:alt', IMAGE_ALT),
+                ('property', 'og:image:width', str(width)),
+                ('property', 'og:image:height', str(height)),
+                ('name', 'twitter:image', IMAGE),
+                ('name', 'twitter:image:alt', IMAGE_ALT),
+            )
+            for route in ('index.html', 'app/index.html'):
+                page = Content((output / route).read_text(encoding='utf-8'))
+                for attr, key, value in expected:
+                    with self.subTest(route=route, meta=key):
+                        contents = [a.get('content') for tag, a in page.tags if tag == 'meta' and a.get(attr) == key]
+                        self.assertEqual(contents, [value])
 
     def test_browser_metadata_keeps_source_version_separate_from_desktop_release(self):
         with tempfile.TemporaryDirectory() as directory:

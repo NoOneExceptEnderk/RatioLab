@@ -46,11 +46,13 @@ def subset(design,indices,revision=None):
     return result
 
 
-def export(design,indices,kind,target,config=None,png=None,revision=None):
+def export(design,indices,kind,target,config=None,png=None,revision=None,*,phase_marks='none'):
+    from phase_markers import step_options
+    options=step_options(kind,phase_marks)
     selected=subset(design,indices,revision)
     if kind=='package':return package_export.export(selected,config,target,png)
     with directory(target) as staging:
-        if kind=='step':cad_export.write_files(selected,staging)
+        if kind=='step':cad_export.write_files(selected,staging,**options)
         elif kind=='profiles':profile_export.write_files(selected,staging)
         elif kind=='stl':stl_export.export(selected,staging/'selected')
         else:raise ValueError('Unknown selected export format')

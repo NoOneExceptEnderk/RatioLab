@@ -26,7 +26,8 @@ class QueryDecisionTests(unittest.TestCase):
         self.assertFalse(filtered.proposals)
         self.assertEqual(filtered.exclusions['usable contact ratio'], 2)
         self.assertEqual(filtered.exclusions['ratio'], 2)
-        self.assertEqual(sum(filtered.exclusions.values()), filtered.visited)
+        self.assertEqual((filtered.pruned, filtered.visited, filtered.covered), (2, 2, 4))
+        self.assertEqual(sum(filtered.exclusions.values()), filtered.total)
 
     def test_unknown_contact_cannot_be_ranked_as_verified(self):
         design = generate('cycloidal')

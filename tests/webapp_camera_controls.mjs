@@ -12,12 +12,35 @@ class Custom extends Event {constructor(type,{detail}={}){super(type);this.detai
 globalThis.CustomEvent=Custom;
 const gl=new Proxy({getShaderParameter:()=>true,getProgramParameter:()=>true,createShader:()=>({}),createProgram:()=>({})},{get:(o,k)=>k in o?o[k]:()=>{}});
 class Element extends EventTarget {
-  constructor(tag='div'){super();this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.attributes={};this.value='';this.hidden=false;this.disabled=false;this.isConnected=true;this.style={};this.classList={values:new Set(),toggle(k){if(this.values.has(k)){this.values.delete(k);return false;}this.values.add(k);return true;},remove(k){this.values.delete(k);},contains(k){return this.values.has(k);}};}
-  append(...nodes){for(const n of nodes){if(n.parent){const i=n.parent.children.indexOf(n);if(i>=0)n.parent.children.splice(i,1);}n.parent=this;this.children.push(n);}}
-  replaceChildren(...nodes){this.children=[];this.append(...nodes);}
+  constructor(tag='div'){
+    super();this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.attributes={};this.value='';this.disabled=false;this.isConnected=true;
+    this.style={setProperty(k,v){this[k]=String(v);},removeProperty(k){delete this[k];}};
+    const classes=new Set();
+    this.classList={
+      add(k){classes.add(k);},remove(k){classes.delete(k);},contains(k){return classes.has(k);},
+      toggle(k,force=!classes.has(k)){if(force)classes.add(k);else classes.delete(k);return classes.has(k);}
+    };
+  }
+  append(...nodes){
+    for(const n of nodes){
+      if(n instanceof DocumentFragment){this.append(...n.children);continue;}
+      if(n.parentElement){const siblings=n.parentElement.children;siblings.splice(siblings.indexOf(n),1);}
+      n.parentElement=this;this.children.push(n);
+    }
+  }
+  replaceChildren(...nodes){for(const child of this.children)child.parentElement=null;this.children=[];this.append(...nodes);}
   querySelector(selector){return this.children.find(c=>c.tagName===selector.toUpperCase())??null;}
-  closest(){return this;}
+  closest(selector){
+    for(let n=this;n;n=n.parentElement)if(selector.startsWith('.')&&n.classList.contains(selector.slice(1)))return n;
+    return null;
+  }
   contains(other){return other===this || this.children.some(c=>c.contains(other));}
+  get hidden(){return Object.hasOwn(this.attributes,'hidden');}
+  set hidden(value){this.toggleAttribute('hidden',value);}
+  toggleAttribute(key,force=!Object.hasOwn(this.attributes,key)){
+    if(force)this.attributes[key]??='';else delete this.attributes[key];
+    return !!force;
+  }
   setAttribute(key,value){this.attributes[key]=String(value);}
   getAttribute(key){return this.attributes[key];}
   getContext(){return gl;}
@@ -27,16 +50,29 @@ class Element extends EventTarget {
   setPointerCapture(){}
   click(){if(!this.disabled)this.dispatchEvent(new Event('click'));}
 }
+class DocumentFragment extends Element {}
 const nodes=new Map();
+for(const id of ['workspace-grid','viewport-grid','viewport-cube','viewport-measurements'])nodes.set(id,new Element('svg'));
 const el=id=>{if(!nodes.has(id))nodes.set(id,new Element(id==='model-canvas'?'canvas':'div'));return nodes.get(id);};
+const workspace=new Element('main'),modelWorkspace=new Element('section');
+workspace.classList.add('workspace');modelWorkspace.classList.add('model-workspace');
+workspace.append(modelWorkspace);modelWorkspace.append(el('stage'),el('tool-dock'));
+el('stage').append(el('model-canvas'),el('viewport-grid'),el('viewport-cube'),el('viewport-measurements'));
 const parameterTabs=new Element(),tabButtons=['dimensions','motion','assembly'].map(name=>{const button=el('tab-'+name);button.dataset.tab=name;button.setAttribute('role','tab');button.setAttribute('aria-selected',String(name==='dimensions'));button.tabIndex=name==='dimensions'?0:-1;return button;});parameterTabs.append(...tabButtons);
 
 globalThis.document=Object.assign(new EventTarget(),{
-  getElementById:id=>id.startsWith('viewport-')?null:el(id),
-  querySelector:selector=>selector==='.project-menu'?fileMenu:null,createElement:tag=>new Element(tag),querySelectorAll:selector=>selector==='[data-tab]'?tabButtons:selector==='[role=tablist]'?[parameterTabs]:[],body:new Element('body'),documentElement:{dataset:{},clientWidth:1280,style:{setProperty(){}}},
+  getElementById:el,createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),
+  createDocumentFragment:()=>new DocumentFragment(),
+  querySelector:selector=>selector==='.project-menu'?fileMenu:null,
+  querySelectorAll:selector=>selector==='[data-tab]'?tabButtons:selector==='[role=tablist]'?[parameterTabs]:[],
+  body:new Element('body'),documentElement:Object.assign(new Element('html'),{clientWidth:1280,lang:'en'}),
 });
 globalThis.window=Object.assign(new EventTarget(),{innerHeight:800});
 const preferencesStorage=new Map();let preferenceWrites=0;
+const media=Object.assign(new EventTarget(),{matches:true});
+const narrow=Object.assign(new EventTarget(),{matches:false});
+globalThis.matchMedia=query=>query.includes('reduced-motion')?media:narrow;
+preferencesStorage.set('ratiolab.web.preferences.v1',JSON.stringify({animations:'system'}));
 globalThis.localStorage={getItem:key=>preferencesStorage.get(key)??null,setItem:(key,value)=>{preferenceWrites++;preferencesStorage.set(key,value);}};
 globalThis.ResizeObserver=class{observe(){}disconnect(){}};
 globalThis.requestAnimationFrame=()=>0;globalThis.cancelAnimationFrame=()=>{};
@@ -61,8 +97,122 @@ const source=fs.readFileSync(root+'webapp/app.js','utf8').replace(/setup\(\);\s*
 // parameter/section question-guide handlers below remain exercised.
 assert.doesNotMatch(fs.readFileSync(root+'webapp/index.html','utf8'),/id=["']help["']/);
 assert.doesNotMatch(source,/function showHelp|app-guide\.json|guideResources/);
-const app=new vm.SourceTextModule(source+'\nexport {bindParameterHelp,showParameterHelp,closeParameterHelp,changePreference};');await app.link(path=>modules[path]);await app.evaluate();
+const app=new vm.SourceTextModule(source+'\nexport {bindParameterHelp,showParameterHelp,closeParameterHelp,changePreference,prepareEntrance};');await app.link(path=>modules[path]);await app.evaluate();
 const viewer=globalThis.ratiolab.viewer,canvas=el('model-canvas');
+// An edit through the extension API invalidates a design without a DOM input.
+// It must cancel the sequence just as a pointer or a motion-setting change does.
+{
+  const {events}=globalThis.ratiolab, state=document.documentElement.dataset;
+  const originalFrame=globalThis.requestAnimationFrame;
+  let draw;
+  globalThis.requestAnimationFrame=callback=>{draw=callback;return 1;};
+  el('grid-wave').append(new Element('stop'),new Element('stop'));
+  viewer.wave={x:170,y:210,reach:830};
+  assert.equal(state.animations,'off');
+  app.namespace.prepareEntrance();
+  assert.equal(state.entrance,undefined);
+  for(const [target,reason] of [[events,'invalidate'],[media,'change'],[document,'pointerdown']]){
+    media.matches=false;
+    media.dispatchEvent(new Event('change'));
+    assert.equal(state.animations,'on');
+    draw=null;
+    app.namespace.prepareEntrance();
+    assert.equal(state.entrance,'waiting');
+    assert.equal(draw,null,'no animation clock until there is a model');
+    events.dispatchEvent(new Event('design'));
+    draw(100);
+    assert.equal(state.entrance,'playing');
+    draw(500);
+    assert.ok(el('workspace-grid').style.opacity>0);
+    if(target===media)media.matches=true;
+    target.dispatchEvent(new Event(reason));
+    assert.equal(state.entrance,undefined,reason);
+    assert.equal(el('workspace-grid').style.opacity,undefined);
+    draw=null;
+    events.dispatchEvent(new Event('design'));
+    assert.equal(draw,null,'later designs must not replay the entrance');
+  }
+  narrow.matches=true;
+  app.namespace.prepareEntrance();
+  assert.equal(state.entrance,'compact','animate the visible controls without waiting for an offscreen model');
+  document.dispatchEvent(new Event('pointerdown'));
+  assert.equal(state.entrance,undefined);
+  globalThis.requestAnimationFrame=originalFrame;
+  delete globalThis.matchMedia;
+  delete viewer.wave;
+}
+// A family change clears the old meshes while the worker builds the new ones.
+{
+  const scene=Object.create(viewer);
+  Object.assign(scene,{render(){},upload(){},meshes:[],selected:new Set(),hidden:new Set()});
+  const model=r=>({motion:{},buffers:[[-r,0,0,r,0,0]],
+    parts:[{index:0,mesh:{positions:0},bounds_mm:{minimum:[-r,0,0],maximum:[r,0,0]}}]});
+  scene.setDesign(model(100));
+  Object.assign(scene,{yaw:.42,pitch:-.71,roll:.15,zoom:1.2,panOffset:[20,-10,5]});
+  scene.clear();scene.clear();
+  scene.setDesign(model(10));
+  assert.deepEqual([scene.yaw,scene.pitch,scene.roll,scene.zoom],[.42,-.71,.15,1.2]);
+  assert.deepEqual(scene.panOffset,[2,-1,.5]);
+  scene.setDesign(model(200));
+  assert.deepEqual(scene.panOffset,[40,-20,10]);
+  // Switching during the animated exit from tooth inspection must transfer
+  // the saved assembly view, not the tiny detail's magnification or target.
+  const {yaw,pitch,roll,zoom,panOffset}=scene;
+  scene.toothDetail={meshes:[],target:[60,0,0],radius:2,camera:{yaw,pitch,roll,zoom,panOffset}};
+  Object.assign(scene,{yaw:0,pitch:0,roll:0,zoom:1,panOffset:[0,0,0]});
+  const request=globalThis.requestAnimationFrame, cancel=globalThis.cancelAnimationFrame;
+  let pending=false;
+  globalThis.requestAnimationFrame=()=>{pending=true;return 101;};
+  globalThis.cancelAnimationFrame=id=>{assert.equal(id,101);pending=false;};
+  scene.leaveToothDetail();
+  assert.ok(pending);
+  scene.clear();
+  scene.setDesign(model(10));
+  assert.ok(!pending);
+  assert.deepEqual([scene.yaw,scene.pitch,scene.roll,scene.zoom],[.42,-.71,.15,1.2]);
+  assert.deepEqual(scene.panOffset,[2,-1,.5]);
+  globalThis.requestAnimationFrame=request;globalThis.cancelAnimationFrame=cancel;
+}
+// The stage is offset from the window. A top-view centre line must extend
+// through the whole backdrop and follow pan, even outside the stage.
+{
+  const grid = new Element('svg'), get = document.getElementById;
+  grid.getBoundingClientRect = () => ({left:0,top:0,width:900,height:600});
+  document.getElementById = id => id === 'workspace-grid' ? grid : get(id);
+  const plane = Object.create(viewer);
+  Object.assign(plane,{workspacePlane:true,design:{bounds_mm:{minimum:[-20,-20,0],maximum:[20,20,5]}},
+    center:[0,0,0],yaw:0,pitch:0,roll:0,zoom:1,radius:55.9,explodedRadius:55.9});
+  const lines = () => {
+    plane.updateGuides(300,260);
+    return grid.children.flatMap(path=>[...path.getAttribute('d').matchAll(/M([\d.-]+)[, ]([\d.-]+)L([\d.-]+)[, ]([\d.-]+)/g)]
+      .map(m=>m.slice(1).map(Number)));
+  };
+  const axis = x => lines().some(([a,b,c,d])=>a===x && c===x && Math.abs(b-d)===600);
+  assert.ok(axis(170),'grid must cross the toolbar and footer in line with the actual canvas');
+  plane.panOffset = [2,0,0];
+  assert.ok(axis(166) && !axis(170),'the grid must move with the object');
+  plane.roll = Math.PI/4;
+  assert.ok(lines().some(([a,b,c,d])=>Math.abs(a-c)>300 && Math.abs(b-d)>300));
+  plane.pitch = Math.PI/2 - 1e-8;
+  assert.ok(lines().length < 300);
+  plane.design.parts = [0,-5,-12].map((z,index)=>({index,role:index===2?'housing':'gear',
+    bounds_mm:{minimum:[0,0,z]},explosion_offset_mm:[0,0,-10*index]}));
+  plane.hidden = new Set();
+  plane.visibleBounds = {minimum:[-20,-20,-32],maximum:[20,20,5]};
+  plane.pitch = -.75;
+  const heights=[];
+  plane.projectPoint = (p,w,h)=>{heights.push(p[2]);return viewer.projectPoint.call(plane,p,w,h);};
+  for(const [amount,hide,housing,expected] of [[0,false,false,-5],[.5,false,false,-10],
+      [.5,true,false,0],[.5,true,true,-22],[0,false,true,-12]]) {
+    plane.explosion=amount;plane.housing=housing;
+    if(hide)plane.hidden.add(1);else plane.hidden.delete(1);
+    heights.length=0;lines();
+    assert.equal(heights[0],expected,'grid origin must follow the lowest displayed part');
+  }
+  plane.toothDetail = {target:[0,0,0],radius:5};
+  assert.equal(lines().length,0);
+  document.getElementById = get;
+}
 // The final layout is Model/family/variant, then one horizontal tablist,
 // then the one real form. Navigation edits no model/history/camera state.
 const html=fs.readFileSync(root+'webapp/index.html','utf8');
@@ -119,6 +269,10 @@ const camera={yaw:viewer.yaw,pitch:viewer.pitch,zoom:viewer.zoom};
 el('open-view-panel').click();assert.equal(el('view-panel').hidden,false);assert.equal(el('tool-dock').hidden,true);
 assert.equal(el('open-view-panel').getAttribute('aria-expanded'),'true');
 el('open-tools-panel').click();assert.equal(el('view-panel').hidden,true);assert.equal(el('tools-menu-extension').hidden,false);
+// Only an open inspector can expand; the chooser has no expand action.
+assert.equal(el('expand-tool-dock').hidden,true);
+globalThis.ratiolab.setDockPanel('components',new Element('section'));
+assert.equal(el('expand-tool-dock').hidden,false);
 el('expand-tool-dock').click();assert.equal(el('expand-tool-dock').getAttribute('aria-pressed'),'true');
 el('close-tool-dock').click();assert.equal(el('tool-dock').hidden,true);assert.equal(el('open-tools-panel').getAttribute('aria-expanded'),'false');
 assert.deepEqual({yaw:viewer.yaw,pitch:viewer.pitch,zoom:viewer.zoom},camera);assert.deepEqual([...viewer.selected],[2]);
@@ -205,6 +359,29 @@ assert.equal(viewer.meshes,beforeMeshes);assert.deepEqual([...viewer.selected],b
 assert.equal(JSON.parse(preferencesStorage.get('ratiolab.web.preferences.v1')).language,'it');
 localStorage.setItem=()=>{throw Error('Storage full');};app.namespace.changePreference('theme','dark');
 assert.equal(document.documentElement.dataset.theme,'dark');assert.equal(el('preference-error').hidden,false);
+// The ID pass and the visible pass must position a moving stage identically.
+{
+  const scene=Object.create(viewer), matrix=[0,1,0,0,-1,0,0,0,0,0,1,0,12,4,0,1];
+  const part={index:0,role:'gear',mesh:{vertex_count:3},explosion_offset_mm:[0,0,-30]};
+  Object.assign(scene,{design:{family:'planetary',values:{variant:'mixed'},motion:{}},
+    meshes:[{part,matrix,gpu:{}}],explosion:.5,hidden:new Set(),selected:new Set(),
+    guides:false,workspacePlane:false,uniforms:{...viewer.uniforms,uExplode:'offset'}});
+  let pose,offset;
+  gl.uniformMatrix4fv=(_,transpose,value)=>{pose=value;};
+  gl.uniform3fv=(name,value)=>{if(name==='offset')offset=value;};
+  for(const picking of [false,true]){
+    pose=offset=null;
+    scene.render({picking});
+    assert.deepEqual(pose,matrix);
+    assert.deepEqual(offset,[0,0,-15]);
+  }
+  scene.render({nominal:true});
+  assert.deepEqual(offset,[0,0,0]);
+  scene.design.values.variant='standard';
+  scene.render();
+  assert.equal(pose[12],0);
+  delete gl.uniformMatrix4fv;delete gl.uniform3fv;
+}
 viewer.dispose();
 console.log('Camera Fit, keyboard orbit and named-view state checks passed.');
 console.log('Studio overlay and parameter hover lifecycle checks passed.');

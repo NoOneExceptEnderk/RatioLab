@@ -29,6 +29,10 @@ def port_properties(p):
 def part_info(p):
     profiles=[s['outer'] for s in p.stations] if p.stations else [p.outer]
     dims=f'Ø max {2*max(hypot(x,y) for loop in profiles for x,y in loop):.3f} × {p.width:.3f} mm'
+    if p.bom_kind == 'interstage_shaft':
+        ends = tuple(2 * max(hypot(x, y) for x, y in loop) for loop in (profiles[0], profiles[-1]))
+        diameters = f'Ø {ends[0]:.3f}' if ends[0] == ends[1] else f'Ø {ends[0]:.3f} → {ends[1]:.3f}'
+        dims = f'{diameters} × {p.width:.3f} mm'
     if p.mesh:
         pts=[q for face in p.mesh for loop in face for q in loop]
         dims=' × '.join(f'{max(q[i] for q in pts)-min(q[i] for q in pts):.3f}' for i in range(3))+' mm'
@@ -124,7 +128,10 @@ def as_text(bom):
         for i, rpm in enumerate(kinematics.get('shaft_rates_rpm', []), 1):
             lines.append(f'  Shaft {i}: {rpm:+.9g} rpm')
         for q in kinematics.get('stage_results',[]):
-            if 'input_shaft' in q:
+            if kinematics.get('scheme') in ('mixed', 'stage_chain'):
+                lines.append(f'  Stage {q["stage"]}: {q["kind"]}; input {q["input_rpm"]:+.6g} rpm; '
+                             f'output {q["output_rpm"]:+.6g} rpm; ratio {q["signed_ratio"]:+.6g}')
+            elif 'input_shaft' in q:
                 lines.append(f'  Stage {q["stage"]}: shaft {q["input_shaft"]+1} → shaft {q["output_shaft"]+1}; forward geometric ratio {q["signed_ratio"]:+.6g}')
             else:
                 lines.append(f'  Motor: {q["input"]}; output: {q["output"]}; fixed: {q["fixed"]}; ratio {q["signed_ratio"]:+.6g}')

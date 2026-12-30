@@ -6,6 +6,166 @@ published packages and their verification results.
 
 ## Unreleased
 
+## 0.2.7 — 2026-12-30
+
+- On desktop, undoing an automatic minimum value restores the previous
+  number even when the calculation takes longer than the typing interval.
+- Desktop language updates now release closed menus and their list items
+  promptly, preventing warnings when the application exits.
+- Linux packages now remove shared write permissions inherited from the
+  build machine so per-user installations remain eligible for updates.
+
+- The nine desktop and browser languages now cover more tool results,
+  geometry diagnostics, shortcuts and accessible controls. Switching languages
+  keeps project names, file paths and numeric values intact. The original
+  calculation report and exported text remain in English.
+- The desktop **Tools** menu brings together component selection and measurement,
+  interference checks, metrology, working backlash, the bill of materials, the
+  calculation report and model notes. The browser keeps tool actions and
+  numeric fields accessible at larger text sizes.
+- All nine READMEs now include a worked 20/60 gear pair, updated workspace
+  screenshots and an animated planetary gear banner with a still alternative
+  for readers who prefer reduced motion.
+
+- **Motion** aligns labels and controls in two columns across models.
+  Larger text puts each control below its label. Choose the input for a
+  gear pair, or the fixed member and input for a three-member drive.
+  The output follows automatically.
+  Differential speed fields come first. Rack drives show the distance to
+  each end stop. **Phase dimples** and **Phase lines** moved to **Display
+  options**. Desktop and web playback use the project RPM. The browser
+  playback multiplier has been removed.
+
+- The model catalog and both **Find combinations** modes now offer single
+  stages on desktop and in the browser. Both cycloidal disc options remain
+  available. Use **Manage stages** to combine models. Older multistage
+  projects retain their original editors, with combination search disabled.
+  The desktop catalog and sidebar now agree on whether a double helix has
+  a central groove.
+
+- In the browser, single-stage gear pairs now show **Centre distance increase**
+  under **Advanced tooth geometry**, matching the desktop editor.
+
+- New models start at 500 rpm on the 0–1,000 rpm slider. Use the circular
+  arrow to reverse rotation, or type a signed speed up to 100,000 rpm.
+
+- Editing input torque or overall efficiency from any stage now updates
+  the transmission calculation. Reordering stages keeps both settings.
+  Projects with decimal commas in placement angles now open in **Assembly**
+  and **Manage stages** on desktop.
+
+- In the desktop preview, switch stages and choose **Detail** for local
+  results or **Assembly** for transmission totals. The stage menu shows
+  thumbnails and signed ratios, and includes both views when space is tight.
+
+- Expanded desktop tools use the full workspace between its side margins.
+  Cancelling a theme export before the file chooser appears now releases
+  the chooser. Closing Settings during that step no longer leaves a separate
+  cancellation dialog. Unchanged standard constructions retain their model
+  identity when opening surface detail settings.
+- Interference checks deliver progress and cancellation during playback.
+- New desktop projects default to `.rtlb` archives with a model thumbnail
+  for Home. Existing JSON projects keep their format on Save. Save As can
+  convert between formats. Linux user launchers support opening project files.
+- Working backlash results now arrive during continuous playback. Numeric
+  entry confirmation avoids a GTK binding warning while retaining precision.
+
+- Desktop close and restart-for-update now check every modified project.
+  Cancelling keeps pending discards recoverable and preserves completed saves.
+  A shared confirmation card identifies each project by name and folder.
+  Queued opens resume after a file chooser closes, and late edits from
+  replaced fields no longer refresh the wrong project.
+
+- Desktop Home highlights the active project above a compact list of other
+  open projects. New, Open and Recent leave other projects open. Select a row
+  to switch, use its × to close it or press Ctrl+W to close the active project.
+  Startup offers each interrupted draft separately. Reopening a file preserves
+  its edits. Save As checks for other open projects, including file aliases.
+
+- Desktop projects share one 3D viewer. Each
+  project keeps its drafts, history, stage, cameras and motion phase. Late
+  geometry results and dialog replies belong to the activation that requested them.
+
+- Added a desktop project home between RatioLab and File. Return to the current
+  design, open a recent project or use the sidebar for file commands and settings.
+  Home icons use built-in vector paths even when desktop theme icons fail to load.
+  The sidebar and project list cascade into view and leave in reverse order,
+  respecting the interface animation preference.
+
+- Fixed a hidden **Manage stages** window keeping the desktop app running
+  after closing a project. Reopening RatioLab now starts a fresh workspace
+  with its theme, editing and saving available.
+
+- The desktop **Manage stages** window now has a separate 3D view, an angle
+  slider, a placement dial and an axial view. In both desktop views, click a
+  translucent neighbour to select its stage. Neighbours move out of sight
+  when they obscure the active stage and reappear as you rotate the view.
+
+- The browser RPM slider now matches the desktop grip and progressive keyboard
+  steps. It keeps its position when the displayed speed rounds to a whole RPM
+  and reaches both ends of the speed range.
+
+- **Add stage** combines up to four compatible parallel, planetary, internal,
+  bevel, face, hypoid, worm, cycloidal, strain-wave or Wolfrom stages.
+  **Manage stages** in the desktop and browser viewers shows local and total
+  ratios and speeds, stage order and translucent neighbours. Reorder, replace
+  or remove stages with Undo. Rotate about an input shaft with adjustable
+  snapping or enter an exact angle. Both editors share the ordered project
+  format; existing Mixed projects still open.
+
+- Existing **Mixed multistage** projects open on desktop and web with their
+  original controls for planetary and external spur stages, solid or hollow
+  links, wheel angles and playback in exploded view. Calculation reports show
+  one centre distance per stage and current RPM after speed edits.
+- **Assembly → Construction preset** adds optional carrier, wheel and mounting
+  shapes to ordinary models while preserving the standard construction.
+- The bill of materials identifies the shaft bore separately from the pilot
+  on two-piece worm and hypoid wheels, and shows the generated passage on
+  annular face wheels. Wolfrom reports identify the bridged carrier cage.
+
+- Switching models on desktop and web preserves the viewing angle, relative
+  zoom and pan. The workspace grid meets the lowest visible part, including
+  when isolating components or adjusting the exploded view.
+
+- In all light and dark themes, the desktop and web workspaces now open with
+  the model first. The grid spreads out from it across the window, then
+  rounded panels slide into place. Tools and camera controls sit directly
+  over the grid. Interacting skips the animation.
+  The preview and catalog use matte finishes tinted by the theme without changing
+  model materials or exports.
+
+- All themes on desktop and web now use rounded parameter
+  headings with a **+** or **−** on the right. Groups open independently
+  with interface animations enabled by default. In **Settings → Appearance**,
+  disable the animations or choose **Follow system** to respect reduced motion.
+
+- The SolidCraft integration frames the new model after importing a copy or
+  creating a parametric model. SolidCraft versions with component-scoped camera
+  control fit the new model even when the document contains other bodies.
+
+- **Find combinations** lets you choose input and output members for a
+  supported single stage in both search modes. Quick selects
+  compatible fittings and shows their quantities. Advanced lets you fix the
+  assembly and carries over the ratio, direction, envelope limits and
+  construction choices entered in Quick.
+
+- **Find combinations** on desktop and in the browser can now vary gear size
+  as well as tooth counts. Quick search shows the changed dimensions and ranks
+  matching proposals by the nominal envelope volume of the assembly. Advanced
+  search can enable size ranges together and keeps individual parameter locks.
+  For cycloidal drives, Quick search takes the diameter limit into account when
+  choosing the eccentricity, roller dimensions and output pin layout.
+  Quick and Advanced now share a search that matches tooth counts before
+  trying dimensions. It checks equal planet spacing and searches
+  both output directions of Wolfrom trains. Results distinguish discarded
+  combinations from geometry trials that used the budget.
+
+- Desktop and browser **Motion** controls show a phase dot and a centered line
+  independently in the 3D preview. They follow the moving part, including in
+  Quick search proposals. A line crossing a bore is visible on both sides.
+  Standalone STEP exports can engrave the dot, the line or both as shallow
+  recesses in the assembly and component solids. Engraving defaults to off.
+
 ## 0.2.6 — 2026-11-17
 
 ### Desktop

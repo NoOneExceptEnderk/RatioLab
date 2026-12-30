@@ -291,8 +291,11 @@ def main():
     parser.add_argument('--output', type=Path, help='Output directory (default: repository _site)')
     parser.add_argument('--web-runtime-dir', type=Path, help='Use an existing verified pinned browser runtime cache; never fetch into it')
     args = parser.parse_args()
+    # Keep the step credential out of Git and browser build subprocesses, even offline.
+    token = os.environ.pop('RATIOLAB_CI_GITHUB_TOKEN', '')
     try:
-        result = build(offline=args.offline, output=args.output, web_runtime_dir=args.web_runtime_dir)
+        result = build(offline=args.offline, output=args.output, web_runtime_dir=args.web_runtime_dir,
+                       release_fetcher=lambda: fetch_latest(token=token))
     except (OSError, ValueError) as error:
         parser.exit(1, 'Website build failed: ' + str(error) + '\n')
     print(json.dumps(result, indent=2))

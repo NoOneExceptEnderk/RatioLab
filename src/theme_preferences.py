@@ -12,40 +12,40 @@ INTERFACE_ROLES = {'window': 'Window background', 'surface': 'Panels and buttons
                    'accent': 'Accent color', 'line': 'Borders and dividers'}
 VIEW_ROLES = {'background': 'View background', 'grid': 'Grid color',
               'axes': 'Orientation labels', 'selection': 'Selection color'}
-BASE_PALETTES = {'dark': {'window': '#1d2229',
-          'text': '#e9eef4',
-          'muted': '#acb9c9',
-          'accent': '#7cc8c8',
-          'on_accent': '#102a2c',
-          'line': '#38414d',
-          'surface': '#242b34',
-          'hover': '#303a46',
-          'focus': '#9bd8d8',
-          'field_label': '#dce4ed',
-          'input': '#151b22',
-          'active': '#29343e',
-          'selected': '#30434a',
-          'preview': '#11161d',
-          'preview_state': '#253642',
-          'preview_text': '#cde4e8',
-          'preview_line': '#405465',
-          'error_bg': '#382623',
-          'error': '#ffb1a5',
-          'error_line': '#9b6257',
-          'number': '#f0f6fb',
-          'warning_bg': '#302a20',
-          'warning_line': '#504534',
-          'invalid_line': '#704940',
-          'warning': '#efbf79',
-          'derived': '#27313b',
-          'field_error': '#f1a596',
-          'io_line': '#718499',
-          'io_input': '#e9a45d',
-          'io_output': '#74c8a4',
-          'io_result': '#addbdd',
-          'status': '#a9cdbb',
-          'trough': '#3c4754',
-          'slider': '#d2dce6'},
+BASE_PALETTES = {'dark': {'window': '#13191f',
+          'text': '#f4f6f7',
+          'muted': '#aab6c0',
+          'accent': '#78e1d3',
+          'on_accent': '#09221f',
+          'line': '#2d373f',
+          'surface': '#1b232b',
+          'hover': '#25313a',
+          'focus': '#9aece1',
+          'field_label': '#c0cbd3',
+          'input': '#0d1217',
+          'active': '#1d2b31',
+          'selected': '#193736',
+          'preview': '#0c1014',
+          'preview_state': '#182529',
+          'preview_text': '#ccd9df',
+          'preview_line': '#43555f',
+          'error_bg': '#361e21',
+          'error': '#ffaaa4',
+          'error_line': '#b26867',
+          'number': '#f4f8fa',
+          'warning_bg': '#30271b',
+          'warning_line': '#967446',
+          'invalid_line': '#b26867',
+          'warning': '#ffcd86',
+          'derived': '#152e2f',
+          'field_error': '#ff988e',
+          'io_line': '#647986',
+          'io_input': '#f3b573',
+          'io_output': '#78e1d3',
+          'io_result': '#a9eee4',
+          'status': '#84d7b6',
+          'trough': '#35444f',
+          'slider': '#ecfffc'},
  'light': {'window': '#f7f9fa',
            'text': '#263846',
            'muted': '#627380',
@@ -80,10 +80,10 @@ BASE_PALETTES = {'dark': {'window': '#1d2229',
            'status': '#37694f',
            'trough': '#c6d2da',
            'slider': '#263846'}}
-BASE_PREVIEW = {'dark': {'background': (0.065, 0.085, 0.115),
-          'grid': (0.12, 0.16, 0.205),
-          'axes': (0.76, 0.84, 0.9),
-          'selection': (1.0, 0.78, 0.18)},
+BASE_PREVIEW = {'dark': {'background': (12/255, 16/255, 20/255),
+          'grid': (28/255, 42/255, 50/255),
+          'axes': (224/255, 237/255, 241/255),
+          'selection': (1., 225/255, 94/255)},
  'light': {'background': (0.9137254901960784, 0.9333333333333333, 0.9450980392156862),
            'grid': (0.7450980392156863, 0.796078431372549, 0.8313725490196079),
            'axes': (0.25882352941176473, 0.3333333333333333, 0.396078431372549),
@@ -107,9 +107,24 @@ _FAMILIES = {
                   '#eee6db','#d1c0ad','#786252','#b85d26')},
 }
 
-# Match the orientation cube's existing labels; the old GL-only axes entry was unused.
-BASE_PREVIEW['dark']['axes'] = (.87, .93, .95)
+# These semantic roles of the alternate presets are independent of RatioLab.
+_DARK_SIGNALS = dict(error_bg='#382623', error='#ffb1a5', error_line='#9b6257',
+                     warning_bg='#302a20', warning_line='#504534', invalid_line='#704940',
+                     warning='#efbf79', field_error='#f1a596', io_line='#718499',
+                     io_output='#74c8a4', status='#a9cdbb')
 BASE_PREVIEW['light']['axes'] = (.15, .23, .28)
+
+# Ordered display-only finishes, shared with the web renderer via the UI catalog.
+# Never write these tints back to a part, a design or an export.
+MATTE_FINISHES = (
+    ('^gear:(gear$|.*pinion|.*_sun|sun_|disc_cycloidal|screw_za|generator_wave|bevel_input_a|.*worm|.*flexible_gear)', (.12, .87, .82)),
+    ('^gear:(bevel_input_b|.*_rim2|ring|s[0-9]+_ring|circular_spline)', (.71, .79, .87)),
+    ('^gear:.*(shaft|eccentric|flexspline_cup|_hub|bushing|sleeve|bearing)', (.47, .53, .61)),
+    ('^housing:', (.32, .40, .49)),
+    ('^support:.*bearing', (.24, .31, .38)),
+    ('^support:', (.47, .53, .61)),
+    ('', (.93, .97, 1.)),
+)
 
 
 def color(value):
@@ -140,6 +155,33 @@ def luminance(value):
 def contrast(first, second):
     a, b = sorted((luminance(first), luminance(second)))
     return (b + .05) / (a + .05)
+
+
+def accent_ink(accent, background):
+    """Keep the saved accent intact; adjust only its use as foreground ink."""
+    end = '#ffffff' if luminance(background) < .179 else '#000000'
+    for step in range(10):
+        ink = mix(accent, end, step / 10)
+        if contrast(ink, background) >= 4.5:
+            return ink
+    return end
+
+
+def finish_matrix(colors, view):
+    """RGB rows for both the live matte materials and their shaded PNGs."""
+    accent = colors['accent']
+    background = hex_color(view['background'])
+    light = luminance(background) >= .179
+    if not light and accent == BASE_PALETTES['dark']['accent']:
+        return ((1., 0., 0.), (0., 1., 0.), (0., 0., 1.))
+    driver = rgb(accent_ink(accent, background))
+    steel = tuple((.51 if light else .83) + .17*c for c in rgb(accent))
+    # 2G-R-B is .8 for the mint driver and near zero for all steel grades.
+    # The linear transform retains shading and antialiasing without a mask per part.
+    mint = MATTE_FINISHES[0][1]
+    return tuple(tuple((s if i == j else 0.) + (driver[i]-s*mint[i])*weight
+                       for j, weight in enumerate((-1.25, 2.5, -1.25)))
+                 for i, s in enumerate(steel))
 
 
 def _related(palette):
@@ -211,6 +253,8 @@ def palette(mode, config=None, preset=None, *, customized=True):
     preset = preset or config['active'][mode]
     result = BASE_PALETTES[mode].copy()
     if preset in _FAMILIES:
+        if mode == 'dark':
+            result.update(_DARK_SIGNALS)
         result.update(zip(INTERFACE_ROLES, _FAMILIES[preset][mode][:7]))
         _related(result)
         result['preview'] = _FAMILIES[preset][mode][7]

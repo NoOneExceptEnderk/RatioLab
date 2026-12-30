@@ -73,6 +73,92 @@ class MotionRateGuiTests(unittest.TestCase):
             for x, y in zip(c.motion_plan.matrix(i, c.motion_phase), oracle.matrix(i, angle)):
                 self.assertAlmostEqual(x, y, places=8)
 
+    def test_direction_and_slider_are_independent(self):
+        a = self.app
+        scale = a.motion_speed
+        limits = scale.get_adjustment()
+        self.assertEqual((limits.get_lower(), limits.get_upper()), (0, 1000))
+        scale.set_value(500)
+        self.assertEqual(a.motion_rpm, 500)
+        a.motion_direction.emit('clicked')
+        self.assertEqual(a.design.values['input_rpm'], -500)
+        self.assertEqual(scale.get_value(), 500)
+        self.assertTrue(a.motion_direction.get_active())
+        a.motion_plus.emit('clicked')
+        self.assertEqual(a.motion_rpm, -501)
+        a.motion_minus.emit('clicked')
+        self.assertEqual(a.motion_rpm, -500)
+        a.begin_motion_rate_drag()
+        scale.set_value(1000)
+        self.assertEqual(a.motion_rate_preview.get_text(), '-1000')
+        self.assertEqual(a.motion_rpm, -500)
+        a.end_motion_rate_drag()
+        self.assertEqual(a.motion_rpm, -1000)
+        scale.set_value(0)
+        self.assertEqual(a.motion_rpm, 0)
+        token = a.document.token
+        a.motion_direction.emit('clicked')
+        self.assertEqual(a.document.token, token)
+        self.assertFalse(a.motion_direction.get_active())
+        scale.set_value(300)
+        self.assertEqual(a.motion_rpm, 300)
+
+    def test_direction_preserves_precise_rate_above_slider_limit(self):
+        a = self.app
+        self.commit('2350,1234567890123456789')
+        self.assertEqual(a.motion_speed.get_value(), 1000)
+        a.motion_direction.emit('clicked')
+        self.assertEqual(a.config()['parameters']['_decimal_inputs']['input_rpm'], '-2350.1234567890123456789')
+        self.assertTrue(a.motion_direction.get_active())
+        a.undo_project()
+        self.assertGreater(a.motion_rpm, 2350)
+        self.assertFalse(a.motion_direction.get_active())
+        a.redo_project()
+        self.assertTrue(a.motion_direction.get_active())
+        self.assertEqual(a.motion_speed.get_value(), 1000)
+        self.commit('100000')
+        a.motion_direction.emit('clicked')
+        self.assertEqual(a.motion_rpm, -100000)
+        self.commit('100001')
+        self.assertTrue(a.motion_input_invalid)
+        a.motion_direction.emit('clicked')
+        self.assertEqual(a.motion_speed_text.get_text(), '100001')
+        self.assertEqual(a.motion_rpm, -100000)
+        self.assertTrue(a.motion_direction.get_active())
+
+    def test_direction_at_rest_and_signed_speed_survive_tab_switch(self):
+        a = self.app
+        self.commit(0)
+        first = a.document.identity
+        a.motion_direction.emit('clicked')
+        self.assertTrue(a.motion_direction.get_active())
+        a.new_tab()
+        second = a.document.identity
+        self.assertFalse(a.motion_direction.get_active())
+        self.assertTrue(a.activate_tab(first))
+        self.assertTrue(a.motion_direction.get_active())
+        a.motion_speed.set_value(520)
+        self.assertEqual(a.motion_rpm, -520)
+        self.assertTrue(a.activate_tab(second))
+        self.assertTrue(a.activate_tab(first))
+        self.assertTrue(a.motion_direction.get_active())
+        self.assertEqual(a.motion_speed.get_value(), 520)
+        a.close_tab(second)
+
+    def test_reverse_running_input_keeps_pose_and_scene(self):
+        a, c = self.app, self.app.canvas
+        scene, oracle = c.scene, build_plan(a.design)
+        with patch('preview3d.GLib.get_monotonic_time', return_value=1000000) as clock:
+            c.set_motion_playing(True)
+            clock.return_value = 1250000
+            a.motion_direction.emit('clicked')
+            self.assert_nominal_angle(oracle, pi/2)
+            c.on_motion_tick(c, SimpleNamespace(get_frame_time=lambda: 1500000))
+            self.assert_nominal_angle(oracle, 0)
+            self.assertTrue(c.motion_playing)
+            self.assertIs(c.scene, scene)
+            c.set_motion_playing(False)
+
     def test_controlled_clock_old_and_new_rates_zero_and_stale_frame(self):
         a, c = self.app, self.app.canvas
         oracle = build_plan(a.design)
@@ -238,9 +324,14 @@ class MotionRateGuiTests(unittest.TestCase):
     def test_numeric_draft_keeps_committed_rate_through_refresh_and_invalid_commit(self):
         a, c = self.app, self.app.canvas
         c.set_motion_playing(True)
-        for draft in ('-', '2.', '1e-', 'invalid', '00123,45000'):
+        for draft, valid in (('-', False), ('2.', True), ('1e-', False),
+                             ('invalid', False), ('00123,45000', True)):
             a.motion_speed_text.set_text(draft)
-            self.assertTrue(a.refresh())
+            # Invalid drafts block export, but playback uses the committed RPM.
+            self.assertIs(a.refresh(), valid)
+            self.assertEqual(a.export_menu.get_sensitive(), valid)
+            self.assertEqual(a.send_btn.get_sensitive(), valid)
+            self.assertEqual(a.fusion_send_btn.get_sensitive(), valid)
             self.assertEqual(a.design.values['input_rpm'], 60)
             self.assertEqual(a.motion_rpm, 60)
             self.assertEqual(a.motion_speed_text.get_text(), draft)

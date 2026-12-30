@@ -18,6 +18,15 @@ The recorder suspends application shortcuts while listening. Closing it without
 Apply keeps the previous assignment. A failed preference write keeps the new
 keys usable for the session and displays the normal preference-save notice.
 
+## Open projects
+
+**Ctrl+N** creates another project and **Ctrl+O** opens a file without closing
+your other projects. Use the house next to **File** to switch projects.
+**Esc** returns from the project list to the editor. **Ctrl+S** (Save),
+**Ctrl+Shift+S** (Save As), Undo and Redo affect only the active project.
+**Ctrl+W** closes that project, exiting when it is the last one. The window's
+close button checks all open projects for unsaved changes.
+
 ## CAD-inspired presets
 
 These presets adapt shared commands. Mappings not listed below retain RatioLab

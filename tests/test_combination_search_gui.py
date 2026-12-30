@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 NoOneExceptEnderk
 # SPDX-License-Identifier: GPL-3.0-only
 """Real GTK search/apply/history/lifecycle integration; isolated user profiles."""
+from copy import deepcopy
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -67,6 +68,175 @@ class CombinationSearchGuiTests(unittest.TestCase):
     def changed_proposal(self):
         return next(p for p in self.c.result.proposals if p.changes)
 
+    def choose(self, key, value):
+        choices, control = self.c.quick_choices[key]
+        control.set_selected(choices.index(value))
+
+    def test_easy_to_advanced_keeps_io_ratio_true_diameter_and_fixed_sleeves(self):
+        a, c = self.app, self.c
+        a.load_config_data(dict(format='solidcraft-riduttori/1', family='cycloidal', parameters={}))
+        before, token = a.project_snapshot(), a.document.token
+        a.find_combinations_button.emit('clicked')
+        self.addCleanup(c.window.close)
+        self.choose('io_scheme', 'eccentric_ring_output')
+        self.assertNotIn('output_pin_sleeve', c.quick_choices)
+        c.compact.set_active(False)
+        c.quick_fields['target'].set_text('+26:1')
+        c.quick_fields['diameter'].set_text('100,125')
+        c.mode_button.emit('clicked')
+        settings = c.read_settings()
+        self.assertEqual((settings.target, settings.direction, settings.max_diameter), (26, 'same', 100.125))
+        self.assertGreater(min(settings.max_xyz), 1e300)
+        self.assertEqual(c.choice('io_scheme'), 'eccentric_ring_output')
+        self.assertNotIn('ring_roller_bearing', c.quick_choices)
+        self.choose('output_pin_sleeve', 'sleeved')
+        c.fields['seconds'].set_text('41')
+        c.axes['pins'][1].set_text('26')
+        c.fields['z'].set_text('35.123456789')
+        c.mode_button.emit('clicked')
+        c.quick_fields['diameter'].set_text('99.875')
+        c.mode_button.emit('clicked')
+        self.assertEqual(c.read_settings().max_diameter, 99.875)
+        self.assertEqual(c.read_settings().max_xyz[2], 35.123456789)
+        self.assertEqual(c.read_settings().max_seconds, 41)
+        self.assertEqual(c.read_axes(), {'pins': (26,)})
+        self.assertEqual(c.choice('output_pin_sleeve'), 'sleeved')
+        c.window.close()
+        c.open(False)
+        self.addCleanup(c.window.close)
+        self.assertEqual(c.read_settings().max_diameter, 99.875)
+        self.assertEqual(c.choice('io_scheme'), 'eccentric_ring_output')
+        self.assertEqual(c.choice('output_pin_sleeve'), 'sleeved')
+        self.assertEqual(c.read_axes(), {'pins': (26,)})
+        c.run_button.emit('clicked')
+        self.assertTrue(wait_until(lambda: c.result is not None), c.status.get_text())
+        self.assertEqual(c.result.settings, c.read_settings())
+        p, = c.result.proposals
+        self.assertEqual((p.ratio, p.values['io_scheme'], p.values['output_pin_sleeve']),
+                         (26, 'eccentric_ring_output', 'sleeved'))
+        self.assertGreater(dict(p.comparison['components'])['Output pin sleeves'], 0)
+        self.assertEqual(a.document.token, token)
+        self.assertTrue(c.apply(p), c.status.get_text())
+        self.assertTrue(any(part.bom_kind == 'output_sleeve' for part in a.design.parts))
+        a.undo_button.emit('clicked')
+        self.assertTrue(equivalent(a.project_snapshot(), before))
+
+    def test_selected_easy_fittings_seed_advanced_and_respect_later_manual_choices(self):
+        a, c = self.app, self.c
+        a.load_config_data(dict(format='solidcraft-riduttori/1', family='planetary', parameters={}))
+        a.find_combinations_button.emit('clicked')
+        self.addCleanup(c.window.close)
+        c.compact.set_active(False)
+        c.quick_fields['target'].set_text('+5:1')
+        c.quick_fields['diameter'].set_text('165.4')
+        c.run_button.emit('clicked')
+        self.assertTrue(wait_until(lambda: c.result is not None, 25), c.status.get_text())
+        selected = c.list.get_selected_row().proposal
+        self.assertTrue(selected.comparison['components'])
+        c.mode_button.emit('clicked')
+        opts = ui.panel_options(c.option_rows)
+        self.assertTrue(all(selected.values.get(k, 'standard') == v for k, v in opts.items()))
+        self.choose('bearing_mode', 'shaft')
+        self.choose('bearing', '608')
+        c.mode_button.emit('clicked')
+        self.assertNotIn('bearing_mode', c.quick_choices)
+        c.mode_button.emit('clicked')
+        self.assertEqual((c.choice('bearing_mode'), c.choice('bearing')), ('shaft', '608'))
+
+    def test_easy_to_advanced_preserves_single_planetary_stage_and_invalid_ratio(self):
+        a, c = self.app, self.c
+        a.load_config_data(dict(format='solidcraft-riduttori/1', family='planetary', parameters={}))
+        a.find_combinations_button.emit('clicked')
+        self.addCleanup(c.window.close)
+        self.assertNotIn('stages', c.quick_choices)
+        self.choose('teeth', None)
+        self.assertEqual(c.selected_variants('planetary', a.design.values), ('spur', 'helical', 'double'))
+        self.choose('teeth', 'double')
+        self.assertNotIn('io_scheme2', c.quick_choices)
+        self.choose('io_scheme', 'ring_sun_carrier')
+        c.quick_fields['target'].set_text('-1:4')
+        c.mode_button.emit('clicked')
+        self.assertEqual(c.quick_choices['fixed_variant'][0], ('spur', 'helical', 'double'))
+        self.assertEqual(c.choice('fixed_variant'), 'double')
+        self.assertEqual(c.choice('io_scheme'), 'ring_sun_carrier')
+        self.assertEqual((c.read_settings().target, c.read_settings().direction), (.25, 'opposite'))
+        self.assertNotIn('sun2', c.axes)
+        for key in ('module', 'width'):
+            self.assertIn(key, c.read_axes())
+        c.start(c.read_settings(), {'planet': (27,)})
+        self.assertTrue(wait_until(lambda: c.result is not None), c.status.get_text())
+        proposal, = c.result.proposals
+        self.assertEqual(proposal.ratio, -.25)
+        self.assertTrue(c.apply(proposal), c.status.get_text())
+        for key, expected in (('variant', 'double'), ('io_scheme', 'ring_sun_carrier')):
+            self.assertEqual(a.design.values[key], expected)
+        a.undo_button.emit('clicked')
+        self.assertEqual(a.design.values['variant'], 'spur')
+        c.mode_button.emit('clicked')
+        c.quick_fields['target'].set_text('-1:')
+        c.mode_button.emit('clicked')
+        self.assertEqual(c.fields['target'].get_text(), '-1:')
+        self.assertFalse(c.run_button.get_sensitive())
+
+    def test_quick_proposal_keeps_live_phase_marker_choices(self):
+        app, search = self.app, self.c
+        app.load_config_data(dict(format='solidcraft-riduttori/1', family='planetary', parameters={}))
+        self.addCleanup(app.view_menu.set_active, app.view_menu.get_active())
+        app.view_menu.set_active(True)
+        dimples = app.view_options['phase_dimples']
+        lines = app.view_options['phase_lines']
+        for check in (dimples, lines):
+            self.assertTrue(wait_until(check.get_mapped))
+            self.addCleanup(check.set_active, check.get_active())
+            check.set_active(False)
+        app.view_menu.set_active(False)
+        app.find_combinations_button.emit('clicked')
+        self.addCleanup(search.window.close)
+        # Compare distinct tooth sets at the original module and face width.
+        search.compact.set_active(False)
+        search.quick_fields['target'].set_text('5:1')
+        search.quick_fields['diameter'].set_text('230')
+        self.assertTrue(wait_until(lambda: search.preview is not None and search.preview.render_serial > 0, 30),
+                        search.status.get_text())
+        view = search.preview
+        self.assertEqual(view.phase_marks, 'none')
+        self.assertTrue(any(part.phase_markers for part in view.scene.parts))
+        first = search.list.get_selected_row()
+        second = search.list.get_row_at_index(1)
+        self.assertIsNotNone(second)
+        self.assertNotEqual(first.proposal.values['sun'], second.proposal.values['sun'])
+
+        def capture(view):
+            result = []
+            view.capture_png(lambda data, error: result.append((data, error)))
+            data, error = result[0]
+            self.assertIsNone(error)
+            self.assertTrue(data.startswith(b'\x89PNG'))
+            return data
+
+        token = app.document.token
+        for dots_on, lines_on, mode in ((True, False, 'dimples'), (True, True, 'both'),
+                                        (False, True, 'lines'), (False, False, 'none')):
+            with self.subTest(mode=mode):
+                view = search.preview
+                view.view('top')
+                self.assertTrue(wait_until(lambda: view.camera_transition is None))
+                before = capture(view)
+                frame = view.render_serial
+                dimples.set_active(dots_on)
+                lines.set_active(lines_on)
+                self.assertEqual((app.canvas.phase_marks, view.phase_marks), (mode, mode))
+                self.assertTrue(wait_until(lambda: view.render_serial > frame))
+                self.assertIs(search.preview, view)
+                self.assertTrue(before != capture(view), 'The proposal still shows the previous marker pattern.')
+                row = second if search.list.get_selected_row() == first else first
+                search.list.select_row(row)
+                self.assertTrue(wait_until(lambda: search.preview is not None and search.preview.render_serial > 0))
+                self.assertIsNot(search.preview, view)
+                self.assertEqual(search.preview.phase_marks, mode)
+                self.assertEqual(search.preview.design.values['sun'], row.proposal.values['sun'])
+        self.assertEqual(app.document.token, token)
+
     def test_catalog_quick_search_preview_limit_apply_and_undo(self):
         a, c = self.app, self.c
         a.catalog_button.emit('clicked')
@@ -87,6 +257,7 @@ class CombinationSearchGuiTests(unittest.TestCase):
         self.assertTrue(c.quick_rows['diameter'].get_visible())
         self.assertFalse(c.quick_rows['x'].get_visible())
         self.assertFalse(c.setup.get_visible())
+        c.compact.set_active(False)
         target.set_text('5:1')
         c.quick_fields['diameter'].set_text('165.4')
         # Edits trigger a debounced search in the quick flow.
@@ -140,6 +311,133 @@ class CombinationSearchGuiTests(unittest.TestCase):
         self.assertEqual([(p.ratio, p.values['planet']) for p in c.result.proposals], [(5, 27)])
         c.window.close()
         c.quick = False
+
+    def test_compact_quick_proposal_shows_dimensions_apply_and_undo(self):
+        app, search = self.app, self.c
+        app.load_config_data(dict(format='solidcraft-riduttori/1', family='parallel',
+                                  parameters={'bore': '6.0000000000000001'}))
+        before = app.project_snapshot()
+        app.find_combinations_button.emit('clicked')
+        self.assertTrue(search.compact.get_active())
+        search.quick_fields['target'].set_text('2.95:1')
+        search.quick_fields['x'].set_text('150')
+        search.quick_fields['y'].set_text('112')
+        search.run_button.emit('clicked')
+        self.assertTrue(wait_until(lambda: search.result is not None, 30), search.status.get_text())
+        row = search.list.get_selected_row()
+        self.assertIsNotNone(row)
+        proposal = row.proposal
+        self.assertLess(proposal.values['module'], app.design.values['module'])
+        self.assertLess(proposal.values['width'], app.design.values['width'])
+
+        def labels(widget):
+            if isinstance(widget, Gtk.Label):
+                yield widget.get_text()
+            child = widget.get_first_child()
+            while child:
+                yield from labels(child)
+                child = child.get_next_sibling()
+
+        shown = list(labels(row))
+        for key in ('module', 'width'):
+            title = next(spec[1] for spec in ui.variables('parallel', proposal.values) if spec[0] == key)
+            old, new = proposal.changes[key]
+            self.assertIn(title, shown)
+            self.assertIn(f'{old:.6g} → {new:.6g}', shown)
+        self.assertTrue(equivalent(app.project_snapshot(), before))
+        search.apply_button.emit('clicked')
+        self.assertEqual(app.design.values, proposal.values)
+        app.undo_button.emit('clicked')
+        self.assertTrue(equivalent(app.project_snapshot(), before))
+        search.window.close()
+
+    def test_quick_cycloidal_25_to_1_at_50_mm_can_be_saved_and_reopened(self):
+        app, search = self.app, self.c
+        app.load_config_data(dict(format='solidcraft-riduttori/1', family='cycloidal', parameters={}))
+        app.find_combinations_button.emit('clicked')
+        self.assertTrue(search.compact.get_active())
+        search.quick_fields['target'].set_text('25:1')
+        search.quick_fields['diameter'].set_text('50')
+        search.run_button.emit('clicked')
+        self.assertTrue(wait_until(lambda: search.result is not None, 30), search.status.get_text())
+        self.assertEqual(search.result.settings.target, 25)
+        self.assertEqual(search.result.max_diameter, 50)
+        exact = [row for row in self.rows() if abs(row.proposal.comparison['diameter_mm']-50) < 1e-8]
+        self.assertTrue(exact, search.result.text())
+        row = exact[0]
+        search.list.select_row(row)
+        self.assertTrue(wait_until(lambda: search.preview is not None and search.preview.render_serial > 0))
+        self.assertEqual(app.design.values['pins'], 16)
+        self.assertTrue(search.apply_selected())
+        path = Path(self.temp.name)/'cycloidal-25.config.json'
+        self.assertTrue(app.save_project(path=path))
+        # Opening a live project only selects it. Close it first so this
+        # round trip still exercises the configuration on disk.
+        search.window.close()
+        saved = app.document
+        app.new_project()
+        blank = app.document
+        self.assertIsNot(blank, saved)
+        app.close_tab(saved.identity)
+        self.assertIsNone(app.tabs.owner(path))
+        app.open_project_path(path)
+        self.assertIsNot(app.document, saved)
+        self.assertEqual(app.document.path, path)
+        app.close_tab(blank.identity)
+        self.assertEqual(app.design.analysis['signed_ratio'], -25)
+        self.assertEqual(app.design.values, row.proposal.values)
+
+    def test_advanced_size_action_keeps_custom_ranges_and_allows_individual_locks(self):
+        c = self.c
+        c.axis_controls['module']['mode'].set_selected(1)
+        c.axes['module'][1].set_text('1.25,2')
+        c.axes['module'][0].set_active(True)
+        c.vary_sizes_button.emit('clicked')
+        self.assertEqual(c.ranking.get_selected(), 1)
+        self.assertEqual(c.read_axes()['module'], (1.25, 2))
+        self.assertEqual(c.read_axes()['width'], (5, 7.5, 10))
+        self.assertTrue(c.axes['pressure'][0].get_active())
+        c.axes['width'][0].set_active(True)
+        self.assertNotIn('width', c.read_axes())
+        self.assertEqual(c.read_axes()['module'], (1.25, 2))
+
+    def test_advanced_cycloidal_custom_dimensions_coverage_apply_and_undo(self):
+        from combination_search import nominal_diameter
+        app, c = self.app, self.c
+        app.load_config_data(dict(format='solidcraft-riduttori/1', family='cycloidal', parameters={}))
+        c.open(); c.populate()
+        before = app.project_snapshot()
+        original = deepcopy(app.design.values)
+        for entry in c.fields.values():
+            self.addCleanup(entry.set_text, entry.get_text())
+        self.addCleanup(c.direction.set_selected, c.direction.get_selected())
+        self.addCleanup(c.ranking.set_selected, c.ranking.get_selected())
+        c.vary_sizes_button.emit('clicked')
+        for k, text in dict(radius='12,14,16,18', output_radius='7.5,8.5,9.5', width='4',
+                            pin_radius='1', output_pin='1', eccentric='0.25,0.3').items():
+            c.axis_controls[k]['mode'].set_selected(1)
+            c.axes[k][1].set_text(text)
+        for k, value in dict(target='25', tolerance='0', x='50', y='50', z='20', budget='24').items():
+            c.fields[k].set_text(value)
+        c.direction.set_selected(2)
+        self.assertTrue(c.run_button.get_sensitive(), c.scope.get_text())
+        c.run_button.emit('clicked')
+        self.assertTrue(wait_until(lambda: c.result is not None, 30), c.status.get_text())
+        r = c.result
+        self.assertEqual((r.total, r.pruned, r.generated, r.complete), (1320, 1296, 24, True))
+        self.assertIn('1296 excluded by ratio', c.status.get_text())
+        self.assertTrue(equivalent(before, app.project_snapshot()))
+        row = c.list.get_row_at_index(0)
+        c.list.select_row(row)
+        c.apply_button.emit('clicked')
+        d = app.design
+        self.assertEqual(d.analysis['signed_ratio'], -25)
+        self.assertAlmostEqual(nominal_diameter(d), 38)
+        self.assertEqual(d.values, row.proposal.values)
+        for k in ('input_shaft','output_shaft','bore','clearance','output_clearance','output_count'):
+            self.assertEqual(d.values[k], original[k])
+        app.undo_button.emit('clicked')
+        self.assertTrue(equivalent(before, app.project_snapshot()))
 
     def test_compact_automatic_ratio_keeps_exact_search_target_and_typed_precision(self):
         a,c = self.app,self.c
@@ -428,9 +726,9 @@ class CombinationSearchGuiTests(unittest.TestCase):
         a.load_config_data(dict(format='solidcraft-riduttori/1',family='planetary',parameters=generate('planetary').values))
         self.assertNotIn('sun2',c.axes)
         a.load_config_data(dict(format='solidcraft-riduttori/1',family='planetary',parameters=generate('planetary',{'variant':'two_stage'}).values))
-        self.assertIn('sun2',c.axes);self.assertIn('planet2',c.axes)
-        self.assertIn('ranges and ratio reset',c.status.get_text())
-        self.assertTrue(c.run_button.get_sensitive())
+        self.assertIsNone(c.window)
+        self.assertFalse(a.find_combinations_button.get_sensitive())
+        self.assertEqual(a.design.values['variant'], 'two_stage')
 
     def test_missing_native_navigation_event_preserves_pending_restore(self):
         from types import SimpleNamespace
@@ -511,6 +809,11 @@ class CombinationSearchGuiTests(unittest.TestCase):
         self.assertFalse(c.compare.get_visible());self.assertFalse(c.apply_button.get_sensitive())
         self.assertTrue(c.save_button.get_sensitive())
         self.run_search(Settings(target=500,tolerance_percent=0,max_candidates=1),{'pinion':(20,21), 'wheel':(60,63)})
+        self.assertTrue(c.result.complete)
+        self.assertEqual((c.result.pruned,c.result.generated),(4,0))
+        self.assertIn('No matching proposals',c.status.get_text())
+        self.run_search(Settings(target=3,tolerance_percent=0,max_candidates=1,max_xyz=(1,1,1)),
+                        {'pinion':(20,21), 'wheel':(60,63)})
         self.assertIn('No proposals found in the candidates visited so far.',c.status.get_text())
         self.assertNotIn('No matching proposals.',c.status.get_text())
         self.run_search(Settings(target=3,tolerance_percent=0,max_candidates=1),{'pinion':(20,21), 'wheel':(60,63)})

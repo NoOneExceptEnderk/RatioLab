@@ -103,7 +103,7 @@ The stable tool names are prefixed with `ratiolab.`. Every project operation use
 | `project_close` | `handle`, `revision` | Discard the handle and unsaved in-memory edits; preserve disk files. |
 | `project_describe` | `handle`, `revision`, optional `components` | Component names/indices, profile provenance, nominal bounds, calculations, warnings and limitations. |
 | `bom` | `handle`, `revision`, optional `components` | Real grouped BOM, machining, procurement and source-model analysis. |
-| `export` | `handle`, `revision`, `path`, optional `kind`, `components` | New export directory with a checksum manifest. |
+| `export` | `handle`, `revision`, `path`, optional `kind`, `components`, `phase_marks` | New export directory with a checksum manifest. For `kind="step"`, choose `none` (default), `dimples`, `lines` or `both` to engrave eligible components. |
 | `search` | `handle`, `revision`, `axes`, optional `settings` | Finite ratio/envelope combination search, with explicit partial coverage. |
 | `interference` | `handle`, `revision`, optional `settings` | Discrete, resource-bounded interference analysis with explicit unsupported/incomplete coverage. |
 

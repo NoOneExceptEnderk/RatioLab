@@ -18,7 +18,10 @@ APP_FILES = (
     'component-sheets.js', 'sheet-pdf.js', 'mcp-settings.js', 'setup-guide.png',
     'ui-language.js', 'ui-translations.json', 'model-catalog.js', 'choice-menu.js',
     'viewport-warning.png', 'viewport-error.png',
-    'model-catalog/spur.png', 'model-catalog/helical.png', 'model-catalog/double.png', 'model-catalog/planetary.png', 'model-catalog/cycloidal.png', 'model-catalog/harmonic.png', 'model-catalog/worm.png', 'model-catalog/parallel.png', 'model-catalog/internal.png', 'model-catalog/differential.png', 'model-catalog/wolfrom.png', 'model-catalog/bevel.png', 'model-catalog/hypoid.png', 'model-catalog/rack.png', 'model-catalog/face.png',
+    *(f'model-catalog/{family}{suffix}.png'
+      for family in ('spur', 'helical', 'double', 'planetary', 'cycloidal', 'harmonic', 'worm',
+                     'parallel', 'internal', 'differential', 'wolfrom', 'bevel', 'hypoid', 'rack', 'face')
+      for suffix in ('', '-matte')),
     'fonts/NotoSansCJK-Regular.ttc', 'fonts/NotoSansTamil-Regular.ttf',
     'fonts/LICENSE-NotoCJK.txt', 'fonts/LICENSE-NotoTamil.txt', 'fonts/SOURCE-NOTO.json',
     'viewer.js', 'engine-client.js', 'worker.js', 'engine.zip', 'runtime.json',

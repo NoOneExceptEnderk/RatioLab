@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Construction rows and CAD references for the interactive bill of materials."""
 from collections import Counter
+from math import hypot
 from numbers import Real
 import re
 
@@ -11,6 +12,18 @@ from geometry import FAMILIES, VARIANTS, circle_info
 # Part kinds follow the construction that generated the item. A purchased
 # component also retains its existing catalog identity and nominal dimensions.
 KINDS = {
+    'interstage_shaft': ('Interstage shafts', 'Transmission links',
+                         'Each shaft joins one stage output to the next input.',
+                         'Complete seat fits, torque transfer and axial retention.'),
+    'stage_adapter': ('Flange adapters', 'Transmission links',
+                      'The drilled adapter and any stand-off retain the modeled bolt pattern.',
+                      'Define fasteners, shaft fits, torque transfer and retention.'),
+    'stage_coupling': ('Stage couplings', 'Transmission links',
+                       'The coupling carries a round shaft seat on the selected body.',
+                       'Define the joint, shaft fits and torque transfer.'),
+    'stage_shaft': ('Stage terminal shafts', 'Transmission links',
+                    'The terminal shaft engages its modeled circular seat.',
+                    'Define shaft fits, torque transfer and retention.'),
     'ring_bushing': ('Roller bushings', 'Ring rollers', 'Each bushing sits inside one roller shell.',
                      'Define the shell fit, pin attachment and axial retention.'),
     'ring_bearing': ('Ring roller bearings', 'Ring rollers', 'Each bearing forms a roller at one pin and disc.',
@@ -23,6 +36,14 @@ KINDS = {
                     'Define the attachment to the flange.'),
     'output_sleeve': ('Output pin sleeves', 'Pin flange', 'The sleeve provides the contact surface against the disc.',
                        'Define the sleeve fit and axial retention on the pin.'),
+    'cycloidal_pin_support': ('Lower pin support', 'Pin flange', 'The second flange supports the opposite ends of the output pins.',
+                              'Define the journal fit, axial retention and assembly sequence.'),
+    'wolfrom_cage_bridge': ('Wolfrom carrier bridges', 'Compound planet carrier', 'The bridges locate the two carrier plates between planets.',
+                            'Define journal fits and axial retention.'),
+    'differential_cage_wall': ('Differential cage walls', 'Differential carrier', 'The sidewalls join the bearing cheeks and bridges.',
+                               'Define the joints and fastening.'),
+    'piloted_wheel_hub': ('Piloted wheel hub', 'Two-piece wheel', 'The hub locates the separate toothed rim and shares its motion.',
+                           'Define the pilot fit, fasteners and torque transfer.'),
     'eccentric_bushing': ('Eccentric bushings', 'Eccentrics', 'The bushing sits between an eccentric and its disc.',
                           'Define the seat, journal fit and axial retention.'),
     'eccentric_bearing': ('Eccentric bearings', 'Eccentrics', 'The bearing position is between an eccentric and its disc.',
@@ -37,6 +58,12 @@ KINDS = {
                        'Define pin fixing, seat fits and axial restraint.'),
     'planet_pin': ('Planet pins', 'Planet carriers', 'Each carrier pin locates one planet in its stage.',
                    'Define the connection between pin and carrier.'),
+    'cage_bridge': ('Carrier bridges', 'Planet carriers', 'Each bridge locates both carrier plates.',
+                    'Define the journal fits and axial retention.'),
+    'split_cage_bridge': ('Split carrier bridge halves', 'Planet carriers', 'Two halves make one bridge between the plates.',
+                          'Define the journal fits and how the through tie retains the halves.'),
+    'cage_bridge_tie': ('Split carrier bridge ties', 'Planet carriers', 'One through tie spans each split bridge.',
+                        'Define the end retention; threads and heads are not modelled.'),
     'planet_bearing': ('Planet bearings', 'Planet pins', 'A bearing sits between the planet and its carrier pin.',
                        'Define the seat fits and axial restraint.'),
     'carrier_bearing': ('Carrier bearings', 'Planet carriers', 'The bearing supports a planet carrier at a central seat.',
@@ -131,9 +158,9 @@ def _quantity_basis(kind, count, full_count, design):
         if count == pins * discs:
             return '{value} ring pins × {arg1} discs = {arg2}'.format(value=pins, arg1=discs, arg2=count)
     if kind in ('planet_bushing', 'planet_bearing', 'planet_pin') and design.family == 'planetary':
-        planets = design.values['planets']
+        planets = design.values.get('planets')
         stages = len(design.analysis.get('kinematics', {}).get('stage_results', ()))
-        if stages and count == planets * stages:
+        if planets is not None and stages and count == planets * stages:
             return '{value} planets per stage × {arg1} stages = {arg2}'.format(
                 value=planets, arg1=stages, arg2=count)
     if kind == 'compound_bushing' and count == design.values['planets'] * 2:
@@ -183,17 +210,34 @@ def _catalog_rows(design, kinds):
         record['quantity'] += 1
     rows = list(groups.values())
     rows.sort(key=lambda row: PRIORITY.index(row['kind']) if row['kind'] in KINDS else len(PRIORITY))
+    mixed = design.values.get('variant') == 'mixed'
+    stage_by_part = None
+    if design.stages is not None:
+        mapping = design.analysis['stage_chain']['part_to_stage']
+        source_indices = getattr(design, 'source_indices', range(1, len(design.parts)+1))
+        stage_by_part = [mapping[i-1]+1 for i in source_indices]
     for row in rows:
-        row['count_basis'] = _quantity_basis(row['kind'], row['quantity'], full_counts[row['kind']], design)
+        if stage_by_part is not None:
+            by_stage = Counter(stage_by_part[i] for i in row['indices'])
+        elif mixed and row['kind'] == 'planet_pin':
+            by_stage = Counter(design.parts[i].port['stage'] for i in row['indices'])
+        else:
+            row['count_basis'] = _quantity_basis(row['kind'], row['quantity'], full_counts[row['kind']], design)
+            continue
+        if by_stage:
+            basis = ' + '.join(f'Stage {stage}: {count}' for stage, count in sorted(by_stage.items()))
+            row['count_basis'] = f'{basis} = {row["quantity"]}' if len(by_stage) > 1 else basis
     return rows
 
 
 def _interfaces(design, kinds):
     family, values = design.family, design.values
+    preset = values.get('construction_preset')
     by_name = {p.name: i for i, p in enumerate(design.parts)}
     interfaces = []
-    def add(pattern, label, group, detail, cad, diameter=None):
-        indices = [i for name, i in by_name.items() if re.fullmatch(pattern, name) and not kinds[i]]
+    def add(pattern, label, group, detail, cad, diameter=None, *, include_counted=False):
+        indices = [i for name, i in by_name.items()
+                   if re.fullmatch(pattern, name) and (include_counted or not kinds[i])]
         if not indices:
             return
         dimensions = 'Ø{arg0} mm nominal'.format(arg0=f'{diameter:.9g}') if isinstance(diameter, Real) and diameter > 0 else 'Size to define'
@@ -247,10 +291,12 @@ def _interfaces(design, kinds):
         if 'worm_bushing' not in kinds:
             add(r'Screw_.*', 'Worm shaft support', 'Worm journals',
                 'The worm bearings or bushings must locate the worm shaft.',
-                'Define the journal supports and axial restraint.', values.get('journal_diameter'))
-        add(r'Wheel_.*', 'Wheel shaft support', 'Wheel axis',
+                'Define the journal supports and axial restraint.',
+                values.get('journal_diameter') if values.get('journal_length') else None)
+        wheel = 'Wheel_Hub' if preset == 'separate_rim' else 'Wheel_generated'
+        add(wheel, 'Wheel shaft support', 'Wheel axis',
             'The wheel uses its own axis and supports.',
-            'Define the wheel shaft, bearings and retention.', values.get('bore'))
+            'Define the wheel shaft, bearings and retention.', values.get('wheel_bore'), include_counted=True)
     elif family == 'parallel':
         bushing_shaft = design.analysis.get('shaft_bushings', {}).get('part')
         axis_with_shaft = set()
@@ -306,7 +352,7 @@ def _interfaces(design, kinds):
     elif family in ('bevel', 'hypoid', 'face'):
         pinion, wheel = {
             'bevel': ('Bevel_pinion', 'Bevel_wheel'),
-            'hypoid': ('Hypoid_pinion', 'Hypoid_wheel'),
+            'hypoid': ('Hypoid_pinion', 'Hypoid_Wheel_Hub' if preset == 'bolted_ring' else 'Hypoid_wheel'),
             'face': ('Face_pinion', 'Face_wheel'),
         }[family]
         detail = {
@@ -314,10 +360,25 @@ def _interfaces(design, kinds):
             'hypoid': 'Locate the shafts while preserving the selected offset.',
             'face': 'Locate the pinion relative to the face wheel and preserve the selected axis offset.',
         }[family]
+        pinion_diameter = values.get('bore')
+        pinion_cad = 'Define the shaft, bearings and axial retention.'
+        if preset == 'shaft_pinion' and pinion in by_name:
+            part = design.parts[by_name[pinion]]
+            # The positive axial end is the integral journal; its bore does not size the support.
+            if part.mesh:
+                end = max(z for face in part.mesh for loop in face for _, _, z in loop)
+                pinion_diameter = 2*max(hypot(x, y) for face in part.mesh for loop in face
+                                        for x, y, z in loop if z == end)
+            pinion_cad = 'Define the journal fit, bearings and axial retention.'
         add(pinion, 'Pinion shaft support', 'Pinion axis', detail,
-            'Define the shaft, bearings and axial retention.', values.get('bore'))
-        add(wheel, 'Wheel mounting', 'Wheel axis', detail,
-            'Define the hub or flange, bearing seats and axial locating features.', values.get('output_bore'))
+            pinion_cad, pinion_diameter)
+        wheel_diameter = values.get('output_bore')
+        wheel_cad = 'Define the hub or flange, bearing seats and axial locating features.'
+        if preset == 'annular' and wheel in by_name:
+            opening = circle_info(design.parts[by_name[wheel]].holes[0])
+            wheel_diameter = 2*opening[2]
+            wheel_cad = 'Define the annular support and its axial retention.'
+        add(wheel, 'Wheel mounting', 'Wheel axis', detail, wheel_cad, wheel_diameter, include_counted=True)
     elif family == 'rack':
         add(r'Rack_pinion', 'Pinion shaft support', 'Pinion axis', 'Locate the shaft relative to the rack pitch line.',
             'Define the shaft, bearing positions and retention.', values.get('bore'))
@@ -342,5 +403,6 @@ def build(design):
     if design.family == 'differential':
         configuration = 'Classic differential' if design.values['configuration'] == 'classic' else 'Differential wrist'
         variant = f'{configuration} · {variant}'
-    return dict(family=design.family, family_label=FAMILIES[design.family], variant=variant, rows=rows, context_indices=context,
+    family_label = 'Ordered transmission' if design.stages is not None else FAMILIES[design.family]
+    return dict(family=design.family, family_label=family_label, variant=variant, rows=rows, context_indices=context,
                 requirements=list(design.requirements))

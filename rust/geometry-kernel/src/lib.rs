@@ -46,6 +46,9 @@ mod meshing;
 
 pub mod internal_mesh;
 
+pub mod mixed_train;
+mod stage_chain;
+
 pub mod affine;
 pub mod collision;
 pub mod construction;

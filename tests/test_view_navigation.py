@@ -9,6 +9,28 @@ from component_geometry import project, ray
 
 
 class NavigationMathTests(unittest.TestCase):
+    def test_workspace_grid_tracks_pan_and_reaches_every_edge(self):
+        import view_navigation
+        # The projected origin can be many view widths offscreen after pan.
+        lines = list(view_navigation.grid_lines(100, 65, (10005, -1993), (20, 0), (0, 20)))
+        vertical, horizontal = set(), set()
+        for major, x, y, xx, yy in lines:
+            if x == xx:
+                self.assertEqual({y, yy}, {0, 65})
+                vertical.add((x, major))
+            else:
+                self.assertEqual({x, xx}, {0, 100})
+                self.assertEqual(y, yy)
+                horizontal.add((y, major))
+        self.assertEqual(vertical, {(5, True), (25, False), (45, False), (65, False), (85, False)})
+        self.assertEqual(horizontal, {(7, True), (27, False), (47, False)})
+
+    def test_shallow_plane_does_not_fill_the_screen_with_lines(self):
+        import view_navigation
+        for v in [(12, 0), (12, .000001), (0, 0)]:
+            lines = list(view_navigation.grid_lines(1600, 1000, (911, 433), (20, 0), v))
+            self.assertLess(len(lines), 500)
+
     def test_all_26_snap_directions_face_camera(self):
         for d in itertools.product((-1,0,1),repeat=3):
             if not any(d):continue

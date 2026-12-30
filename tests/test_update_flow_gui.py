@@ -4,7 +4,7 @@
 import json
 import itertools
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 import threading
 import time
@@ -14,10 +14,13 @@ from unittest.mock import patch
 import gi
 gi.require_version('Gtk','4.0')
 from gi.repository import Gtk, Gdk
+import language_ui
+import ui_language
 import update_ui
 import updates
 from project_ui import ProjectActions
 from project_document import Document
+from project_tabs import Tabs
 from test_update_ui import pump
 from test_updates import release, asset
 
@@ -38,16 +41,22 @@ class ProjectApp(ProjectActions, Gtk.Application):
         self.language=SimpleNamespace(language='en')
         self.document=Document({'edit':0},folder/'project.json')
         self.document.record({'edit':1})
-        self.project_store=SimpleNamespace(session=folder/'recovery.json')
-        self.project_store.session.write_text('temporary recovery')
+        self.tabs=Tabs(folder)
+        self.tabs.add(self.document)
+        self.project_store=self.tabs.select(self.document.identity).store
+        self.project_store.checkpoint(self.document)
         self.quit_calls=0;self.settled=0;self.close_calls=0
         self.win.present()
         self.win.connect('unrealize',lambda *_:setattr(self,'project_alive',False))
     def settle_project(self):self.settled+=1
     def project_changed(self):pass
+    def activate_tab(self,key,**kwargs):
+        tab=self.tabs.select(key)
+        self.document,self.project_store=tab.document,tab.store
+        return True
     def status_text(self,message):self.messages.append(message)
     def config(self):return {'saved':self.document.current}
-    def update_document(self):pass
+    def update_document(self):self.project_store.checkpoint(self.document)
     def remember_project(self,path):pass
     def quit(self):self.quit_calls+=1
     def finish_close_project(self,before_close=None):
@@ -72,6 +81,208 @@ class FakePrepared:
         if self.fail:raise OSError('injected launch failure')
         self.launched+=1
     def cancel(self):self.cancelled+=1
+
+
+class UpdateLabelTests(unittest.TestCase):
+    """Keep arbitrary data out of translation, even when it resembles a UI message."""
+
+    translations = {
+        'Update helper stopped: {message0}. Choose Update now to prepare a fresh package. Log: {arg1} Result: {arg2}':
+            ('Interrotto: {message0}. Registro: {arg1} Esito: {arg2}', '停止：{message0}。结果：{arg2} 日志：{arg1}'),
+        'checksum-mismatch': ('checksum errato', '校验和不匹配'),
+        'status unavailable: {arg0}': ('stato non disponibile: {arg0}', '状态未知：{arg0}'),
+        'Could not start the update: {message0} Log: {arg1}': ('Avvio: {message0} Registro: {arg1}', '启动：{message0} 日志：{arg1}'),
+        'Could not close for update: {message0} Log: {arg1}': ('Chiusura: {message0} Registro: {arg1}', '关闭：{message0} 日志：{arg1}'),
+        'Could not open this item: {message0}\nCopy this address:\n{arg1}':
+            ('Apertura: {message0}\nCopia:\n{arg1}', '打开：{message0}\n复制：\n{arg1}'),
+        'Could not check for updates: {message0}. You can retry with Check now.':
+            ('Verifica: {message0}. Riprova.', '检查：{message0}。请重试。'),
+        'Update preparation failed: {message0}': ('Preparazione: {message0}', '准备：{message0}'),
+        'Could not clean the download cache: {message0}': ('Pulizia: {message0}', '清理：{message0}'),
+        'Verified package ready. {arg0}': ('Pronto: «{arg0}»', '已就绪：「{arg0}」'),
+    }
+    detail = '/tmp/A Log: {arg1} · Gear / Wheel\nWheel\nGear · {message0}  '
+
+    @classmethod
+    def setUpClass(cls):
+        if not Gtk.init_check() or Gdk.Display.get_default() is None:
+            raise unittest.SkipTest('A native GTK display is required')
+        for clear in (ui_language.translate.cache_clear, ui_language._templates.cache_clear):
+            clear()
+            cls.addClassCleanup(clear)
+        for index, code in enumerate(('it', 'zh-CN')):
+            table = ui_language.catalog()['translations'][code]
+            fixture = patch.dict(table, {key: pair[index] for key, pair in cls.translations.items()})
+            fixture.start()
+            cls.addClassCleanup(fixture.stop)
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name)
+        prefs = SimpleNamespace(automatic=False, state={}, save=lambda: True, visible=lambda *_: False)
+        for guard in (patch.object(Path, 'home', return_value=home),
+                      patch.object(update_ui.app_paths, 'config_dir', return_value=home),
+                      patch.object(update_ui.app_paths, 'save_preferences'),
+                      patch.object(update_ui.app_paths, 'resource_path', side_effect=FileNotFoundError),
+                      patch.object(updates, 'Preferences', return_value=prefs)):
+            guard.start()
+            self.addCleanup(guard.stop)
+        app = self.app = Gtk.Application(application_id=f'local.ratiolab.labels.p{os.getpid()}.t{next(_app_ids)}')
+        app.register(None)
+        app.win = Gtk.ApplicationWindow(application=app)
+        self.addCleanup(app.win.destroy)
+        app.BASE = home
+        app.language_popover = Gtk.Popover()
+        app.workspace_preferences = {'language': 'en'}
+        app.navigation_cube = app.gear_measurement = SimpleNamespace(refresh_language=lambda *_: None)
+        app.language = language_ui.Controller(app)
+        self.addCleanup(app.language.stop)
+        self.controller = update_ui.Controller(app, lambda *_: None, fetch=self.fail, launch=self.fail,
+            detect=self.fail, download=self.fail, prepare=self.fail, cache=home)
+        self.addCleanup(self.controller.close)
+        self.controller.show()
+        self.prepared = FakePrepared(SimpleNamespace(requires_exit=False), PurePosixPath('/tmp/fixture'))
+
+    def check_label(self, label, english, italian, chinese, *, job=False):
+        self.assertTrue(label.get_selectable())
+        self.assertTrue(label.get_visible())
+        for code, expected in (('en', english), ('it', italian), ('zh-CN', chinese), ('en', english)):
+            self.app.language.choices[code].set_active(True)
+            self.app.language.refresh()
+            with self.subTest(language=code):
+                if job:
+                    self.assertEqual(self.controller.job_status, english)
+                self.assertEqual(label.get_text(), expected)
+
+    def check_job(self, *expected):
+        self.check_label(self.controller.job_box.get_first_child(), *expected, job=True)
+
+    def monitor(self):
+        c = self.controller
+        c.prepared = self.prepared
+        c._monitor(c.prepared, c.job_serial, c.release)
+        pump(lambda: c.prepared is None)
+        self.assertEqual(c.helper_timer, 0)
+        self.assertFalse(c.install_pending)
+
+    def test_helper_result_and_log_paths_are_independent_of_status(self):
+        for name in ('ordinary', 'A Result: Wheel', 'Gear · {arg2}\nWheel  '):
+            with self.subTest(name=name):
+                folder = PurePosixPath('/tmp', name, 'ratiolab/updates/install-handoffs/ratiolab-install-abcdefgh')
+                log = self.prepared.log_path = folder/'helper.log'
+                result = self.prepared.result_path = folder/'result'
+                self.prepared.helper_status = 'checksum-mismatch'
+                self.monitor()
+                self.check_job(f'Update helper stopped: checksum-mismatch. Choose Update now to prepare a fresh package. Log: {log} Result: {result}',
+                               f'Interrotto: checksum errato. Registro: {log} Esito: {result}',
+                               f'停止：校验和不匹配。结果：{result} 日志：{log}')
+
+    def test_status_read_error_is_literal_and_does_not_survive_retry(self):
+        c = self.controller
+        log, result = self.prepared.log_path, self.prepared.result_path
+        with patch.object(self.prepared, 'status', side_effect=OSError(self.detail)):
+            self.monitor()
+        self.check_job(f'Update helper stopped: status unavailable: {self.detail}. Choose Update now to prepare a fresh package. Log: {log} Result: {result}',
+                       f'Interrotto: stato non disponibile: {self.detail}. Registro: {log} Esito: {result}',
+                       f'停止：状态未知：{self.detail}。结果：{result} 日志：{log}')
+        c.cancel_download()
+        self.app.language.choices['it'].set_active(True)
+        self.assertEqual(c.job_box.get_first_child().get_text(), ui_language.catalog()['translations']['it'][
+            'Update cancelled. You can prepare a fresh package.'])
+        c.window.destroy()
+        c.show()
+        self.assertIsNone(c.job_box.get_first_child())
+        self.prepared.helper_status = 'opened'
+        self.monitor()
+        self.app.language.refresh()
+        self.assertEqual(c.job_box.get_first_child().get_text(), ui_language.catalog()['translations']['it'][
+            'Package opened. Follow the system installer to complete the update.'])
+
+    def test_launch_and_close_errors_do_not_supply_the_log_separator(self):
+        self.app.protect_all = lambda accepted, **_: accepted()
+        self.app.finish_close_project = lambda before_close: before_close()
+        for close, en, it, zh in ((False, 'start the update', 'Avvio', '启动'), (True, 'close for update', 'Chiusura', '关闭')):
+            for failure in (FileExistsError(17, 'File exists', '/tmp/ordinary/armed'),
+                            FileExistsError(17, 'File exists', '/tmp/A Log: Wheel/armed'),
+                            FileExistsError('/tmp/A\nWheel'), OSError(self.detail)):
+                with self.subTest(close=close, failure=failure):
+                    self.prepared.installation.requires_exit = close
+                    self.controller.prepared = self.prepared
+                    with patch.object(self.prepared, 'launch', side_effect=failure):
+                        self.controller.install()
+                    self.assertIsNone(self.controller.prepared)
+                    log = self.prepared.log_path
+                    self.check_job(f'Could not {en}: {failure} Log: {log}', f'{it}: {failure} Registro: {log}',
+                                   f'{zh}：{failure} 日志：{log}')
+
+    def test_missing_close_guard_is_a_local_message(self):
+        self.prepared.installation.requires_exit = True
+        self.controller.prepared = self.prepared
+        self.controller.install()
+        message = 'This window cannot safely close the current project.'
+        log = self.prepared.log_path
+        tables = ui_language.catalog()['translations']
+        self.check_job(f'Could not start the update: {message} Log: {log}',
+                       f"Avvio: {tables['it'][message]} Registro: {log}", f"启动：{tables['zh-CN'][message]} 日志：{log}")
+
+    def test_inline_open_error_and_copy_address_are_separate(self):
+        c = self.controller
+        error = c.window.get_child().get_last_child().get_prev_sibling()
+        address = 'file:///tmp/Wheel%20Log%3A%20Gear/helper.log'
+        self.app.language.refresh()
+        for detail in ('No handler', 'Wheel', self.detail + '\nCopy this address:\nWheel'):
+            with patch.object(c, 'launch', side_effect=OSError(detail)):
+                c._open(address, error)
+            self.check_label(error, f'Could not open this item: {detail}\nCopy this address:\n{address}',
+                             f'Apertura: {detail}\nCopia:\n{address}', f'打开：{detail}\n复制：\n{address}')
+
+    def test_check_error_does_not_translate_external_lines(self):
+        c = self.controller
+        with patch.object(updates, 'disabled_reason', return_value=''), \
+             patch.object(c, 'detect', side_effect=OSError(self.detail)):
+            c.check(manual=True)
+            pump(lambda: not c.inflight)
+        self.check_label(c.status_label, f'Could not check for updates: {self.detail}. You can retry with Check now.',
+                         f'Verifica: {self.detail}. Riprova.', f'检查：{self.detail}。请重试。')
+        c._complete(c.serial, None, None, updates.DAY, '', '')
+        self.app.language.choices['it'].set_active(True)
+        self.assertEqual(c.status_label.get_text(), ui_language.catalog()['translations']['it']['You are up to date.'])
+
+    def prepare_failure(self, failure, *, cleanup=False):
+        c = self.controller
+        c.release = updates.Release('1.0.0', 'fixture', '', 'fixture', 'fixture.run', 10, 'fixture')
+        c.installation = SimpleNamespace(can_install=True, package_format='.run', explanation='Fixture')
+        c.show()
+        with patch.object(c, 'download', return_value=FakeDownload()), \
+             patch.object(c, 'prepare', return_value=None, side_effect=None if cleanup else failure), \
+             patch.object(FakeDownload, 'cleanup', side_effect=failure if cleanup else None):
+            c.begin_download()
+            pump(lambda: not c.worker_running)
+
+    def test_preparation_and_cleanup_errors_keep_external_details(self):
+        for cleanup in (False, True):
+            with self.subTest(cleanup=cleanup):
+                self.prepare_failure(OSError(self.detail), cleanup=cleanup)
+                en, it, zh = ('Could not clean the download cache: ', 'Pulizia: ', '清理：') if cleanup else ('', '', '')
+                self.check_job(f'Update preparation failed: {en}{self.detail}', f'Preparazione: {it}{self.detail}',
+                               f'准备：{zh}{self.detail}')
+
+    def test_updater_diagnostics_still_translate_with_a_literal_log_path(self):
+        key = 'The update helper could not become ready; see {arg0}'
+        log = '/tmp/A Result: Wheel\nGear · {arg1}  /helper.log'
+        detail = key.format(arg0=log)
+        self.prepare_failure(RuntimeError(detail))
+        tables = ui_language.catalog()['translations']
+        self.check_job(f'Update preparation failed: {detail}', 'Preparazione: ' + tables['it'][key].format(arg0=log),
+                       '准备：' + tables['zh-CN'][key].format(arg0=log))
+
+    def test_verified_command_is_literal(self):
+        self.prepared.command = command = 'run --path ' + self.detail
+        self.controller.prepared = self.prepared
+        self.controller._job_widgets()
+        self.check_label(self.controller.job_box.get_first_child(), f'Verified package ready. {command}',
+                         f'Pronto: «{command}»', f'已就绪：「{command}」')
 
 
 class UpdateFlowTests(unittest.TestCase):
@@ -121,6 +332,75 @@ class UpdateFlowTests(unittest.TestCase):
     def start_update(self,controller):
         self.ready(controller);controller.begin_download()
         pump(lambda:not controller.worker_running)
+
+    def two_drafts(self):
+        second=self.app.tabs.add(Document({'edit':0},self.folder/'second.json'))
+        second.document.record({'edit':2})
+        second.store.checkpoint(second.document)
+        controller=self.controller()
+        self.start_update(controller)
+        self.app.project_dialog.response(Gtk.ResponseType.REJECT)
+        self.assertEqual(self.prepared.launched,0)
+        self.assertIs(self.app.document,second.document)
+        return controller
+
+    def test_cancel_second_document_disarms_update(self):
+        controller=self.two_drafts()
+        self.app.project_dialog.response(Gtk.ResponseType.CANCEL)
+        self.assertIsNone(controller.prepared)
+        self.assertGreater(self.prepared.cancelled,0)
+        self.assertEqual(self.prepared.launched,0)
+        self.assertEqual(len(self.app.tabs.by_id),2)
+        self.assertTrue(all(t.store.session.exists() for t in self.app.tabs.by_id.values()))
+
+    def test_second_save_failure_cancels_all(self):
+        self.two_drafts()
+        with patch('project_ui.atomic_json',side_effect=OSError('disk full')):
+            self.app.project_dialog.response(Gtk.ResponseType.ACCEPT)
+        self.assertEqual(self.prepared.launched,0)
+        self.assertGreater(self.prepared.cancelled,0)
+        self.assertTrue(all(t.store.session.exists() for t in self.app.tabs.by_id.values()))
+
+    def test_failed_second_unlink_restores_first_recovery(self):
+        self.two_drafts()
+        first,second=self.app.tabs.by_id.values()
+        original=first.store.session.read_bytes()
+        second.store.session.unlink()
+        second.store.session.mkdir()
+        self.app.project_dialog.response(Gtk.ResponseType.REJECT)
+        self.assertEqual(first.store.session.read_bytes(),original)
+        self.assertEqual(self.prepared.launched,0)
+        self.assertGreater(self.prepared.cancelled,0)
+        self.assertTrue(self.app.win.get_visible())
+
+    def test_launch_failure_restores_all_discards(self):
+        self.prepared.fail=True
+        self.two_drafts()
+        self.app.project_dialog.response(Gtk.ResponseType.REJECT)
+        self.assertTrue(all(t.store.session.is_file() for t in self.app.tabs.by_id.values()))
+        self.assertTrue(self.app.win.get_visible())
+        self.assertEqual(self.app.quit_calls,0)
+
+    def test_two_drafts_one_handoff_after_last_answer(self):
+        self.two_drafts()
+        self.app.project_dialog.response(Gtk.ResponseType.ACCEPT)
+        self.assertTrue((self.folder/'second.json').is_file())
+        self.assertFalse((self.folder/'project.json').exists())
+        self.assertEqual((self.prepared.launched,self.app.quit_calls,self.app.close_calls),(1,1,1))
+        self.assertFalse(any(t.store.session.exists() for t in self.app.tabs.by_id.values()))
+        self.assertFalse(self.app.get_windows())
+
+    def test_failed_card_setup_disarms_and_allows_retry(self):
+        controller=self.controller()
+        with patch('project_close_ui.CloseCard.ask',side_effect=RuntimeError('display failure')):
+            self.start_update(controller)
+        self.assertEqual(self.prepared.launched,0)
+        self.assertGreater(self.prepared.cancelled,0)
+        self.assertTrue(self.app.project_store.session.exists())
+        self.app.win.close()
+        self.assertIsNotNone(self.app.project_dialog)
+        self.app.project_dialog.response(Gtk.ResponseType.CANCEL)
+        self.assertTrue(self.app.win.get_visible())
 
     def test_manual_checks_with_automatic_off_persist_fresh_skip_and_disabled(self):
         controller=self.controller();controller.set_automatic(False);controller.start()
@@ -351,7 +631,7 @@ class UpdateFlowTests(unittest.TestCase):
         self.assertIn('could not be saved',controller.status_label.get_text())
 
     def test_missing_guard_or_busy_app_refuses_handoff(self):
-        self.app.protect_document=None
+        self.app.protect_all=None
         controller=self.controller();self.start_update(controller)
         self.assertEqual(self.prepared.launched,0);self.assertGreater(self.prepared.cancelled,0)
         self.assertIn('safely close',controller.job_status)

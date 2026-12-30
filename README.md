@@ -1,54 +1,102 @@
 # RatioLab
 
-![RatioLab banner showing a planetary gearbox in the design workspace](assets/screenshots/ratiolab-banner.png)
+RatioLab is a free, open-source app for parametric gear and reducer design.
+Change a tooth count, watch the transmission turn in 3D and export the parts for CAD or 3D printing.
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/X0M22AB2SK)
+**[Open in your browser](https://ratiolab.dev/app/)** · [Install the desktop app](#download-and-install) · [Try the 20/60 example](#your-first-gear-pair) · [User guide](docs/user-guide.md)
 
-**Design gears and reducers. Explore their motion. Export models for CAD or 3D printing.**
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/screenshots/ratiolab-banner.png">
+  <img src="assets/screenshots/ratiolab-banner.gif" alt="RatioLab’s 4:1 planetary gearbox: 20 rpm input, 5 rpm output. The animation shows motion controls below the results.">
+</picture>
 
-RatioLab is a free, open-source workspace for parametric gear and reducer design.
-Choose a mechanism, adjust its dimensions and inspect the result in an animated
-3D preview. Work visually on your desktop or in your browser, or use the local
-MCP server to create and edit projects with an agent.
+[Watch the planetary gears turn (GIF)](assets/screenshots/ratiolab-banner.gif?raw=true)
 
-**15 mechanism families · 9 interface languages · Windows, macOS, Linux and browser · GPL-3.0-only**
+English · [Italiano](README.it.md) · [Español](docs/readme/es.md) · [Français](docs/readme/fr.md) · [Deutsch](docs/readme/de.md) · [Português (Portugal)](docs/readme/pt.md) · [Русский](docs/readme/ru.md) · [简体中文](docs/readme/zh-CN.md) · [தமிழ்](docs/readme/ta.md)
 
-[Website](https://ratiolab.dev) · [Try in your browser](https://ratiolab.dev/app/) · [Download](#download-and-install) · [User guide](docs/user-guide.md) · [Discord](https://discord.gg/G8NVHNg6J)
+Choose one of nine languages under **Language**. Desktop and browser each remember your choice separately from your projects.
 
-**Read this introduction in:** **English** · [Italiano](README.it.md) · [Español](docs/readme/es.md) · [Français](docs/readme/fr.md) · [Deutsch](docs/readme/de.md) · [Português (Portugal)](docs/readme/pt.md) · [Русский](docs/readme/ru.md) · [简体中文](docs/readme/zh-CN.md) · [தமிழ்](docs/readme/ta.md)
+This page describes the current source, including the new desktop tools. The hosted web app may differ. See [what’s changed](CHANGELOG.md).
+Desktop **0.2.6** saves projects as JSON. In builds from the current source, new desktop projects default to `.rtlb`.
 
-## Choose how to work
+## Your first gear pair
 
-| Workflow | Get started | What it offers |
-|---|---|---|
-| **Desktop** | [Download an installer](#download-and-install) | Offline design, local project files, exports and optional CAD connections. |
-| **Browser** | [Open the web app](https://ratiolab.dev/app/) | Try the workspace without installing desktop software; geometry runs in your browser. |
-| **Agents and automation** | [Set up MCP](docs/mcp.md) | Discover models, edit projects, inspect results and export through a local server, without opening the GUI. |
+How fast does a 60-tooth wheel turn when a 20-tooth pinion drives it?
 
-Desktop and browser exchange the same JSON project format. Native CAD connections
-and in-app desktop updates are desktop features. See the [browser guide](docs/web-app.md)
-for supported features and WebAssembly/WebGL 2 requirements.
+1. Download the [20/60 project](examples/tools-01-base.config.json). On GitHub, choose **Download raw file**.
+   In RatioLab, choose **File → Open project…** and select the saved `.json` file.
+   To start from scratch, choose **Parallel shaft reducer** and **Spur** in the catalog, then **Use model**.
+2. Under **Dimensions**, check the external spur pair: 20 pinion teeth, 60 wheel teeth and module **2 mm**.
+   In **Advanced tooth geometry**, leave the centre distance increase at **0 mm**.
+   For **1,500 rpm** at the pinion, type `1500` in the input speed field and press Enter.
+3. Press **Play**, then pause and drag the phase slider to follow the teeth through the mesh.
+   [View the full workspace screenshot](assets/screenshots/workspace.png).
 
-## Work in your language
+The wheel makes one turn for every three turns of the pinion: a **3:1 reduction**.
+The signed input/output ratio is **−3:1** because the gears turn in opposite directions.
+Expect **−500 rpm** at the wheel and **80 mm** between the shafts: `2 × (20 + 60) / 2`.
 
-**The interface is available in all nine languages linked above, on desktop and in the browser.**
-Choose one from the **Language** menu; the preference is remembered separately
-from your model dimensions and saved projects. Chinese and Tamil fonts are
-included in the desktop installers.
+Try **750 rpm**. The wheel now turns at **−250 rpm**. The ratio and centre distance stay the same.
+Compare with **Undo** and **Redo**, then choose **File → Save As…** to keep a copy.
+To [exchange editable projects with the browser](docs/web-app.md#use-the-workspace), end the filename with `.json`.
 
-The translated READMEs introduce RatioLab in each language. The full technical
-documentation and calculation reports are currently in English; untranslated
-interface explanations fall back to English. Help improve the translations by
-[reporting unclear text](https://github.com/NoOneExceptEnderk/RatioLab/issues)
-with the language and a screenshot.
+## Choose a transmission
+
+See the [table of 15 mechanism families](docs/user-guide.md#active-catalog) or click the model thumbnail in RatioLab to open the illustrated catalog.
+
+| Design task | Start with |
+|---|---|
+| Design one gear | Spur, helical or [double helical](docs/technical/variants.md#double-helical-joined-and-separated), with joined or separated helices. |
+| Connect parallel shafts | A [parallel shaft reducer](docs/technical/parallel.md) or an [internal gear pair](docs/technical/fixed-internal-root.md). |
+| Keep input and output on the same axis | A [planetary gearbox](docs/technical/variants.md#planetary-paired-internal-contact), [Wolfrom / 3K](docs/technical/wolfrom.md), [cycloidal](docs/tutorials/cycloidal-drive-generator.md) or [strain wave](docs/technical/strain-wave.md) reducer. |
+| Connect intersecting or skew shafts | A [bevel](docs/technical/bevel-pair.md), [hypoid](docs/technical/hypoid.md) or [face gear](docs/technical/face-gears.md) pair, or a [worm and wheel](docs/technical/worm.md). |
+| Split motion or drive a linear slide | A [bevel differential](docs/technical/differential.md) or a [rack and pinion](docs/technical/rack.md) with finite travel. |
+
+**Have a target ratio?** For a supported single stage, open [Find combinations…](docs/user-guide.md#find-geometric-combinations)
+below the model selector. Quick search compares designs within your size limits. Advanced search lets you set
+ranges and steps. Check whether the search finished before applying a proposal.
+
+**Need another stage?** Choose **Add stage** in the catalog. Use [Manage stages](docs/user-guide.md#combine-stages)
+to arrange up to four compatible stages. Switch between individual stage results and assembly totals.
+
+## Inspect the design on desktop
+
+Use **Display options** for sections and exploded views. Open **Tools** for checks specific to your model.
+
+| Tool | What to look for |
+|---|---|
+| [Components / measure…](docs/user-guide.md#components-and-surface-measurements) | Isolate a part, measure between surfaces or check the 80 mm between bore centres. Prepare an [inspection sheet](docs/component-sheets.md) for one part. |
+| [Check interference…](docs/user-guide.md#check-interference) | Inspect a pair of parts at the sampled position where they come closest. |
+| [Gear metrology…](docs/user-guide.md#theoretical-gear-metrology) | Calculate a span across several teeth or a dimension over rollers. Review the theoretical contact margins, then check axial access for the instrument on the actual part. |
+| [Solve working backlash…](docs/user-guide.md#solve-working-backlash) | Before applying a change, compare centre distance and usable contact ratio in the **Current** and **Proposed** columns. |
+| [Bill of materials](docs/user-guide.md#bill-of-materials) | Check quantities and sizes for specified bearings and fasteners, and see which interfaces still need work in CAD. |
+| [Calculation report](docs/user-guide.md#calculation-report-and-model-notes) | Check speeds, torque and tooth dimensions against the [equations](docs/technical/calculations.md). |
+| [Model notes](docs/user-guide.md#calculation-report-and-model-notes) | Review the assumptions, geometry warnings and assembly requirements for this design. |
+
+The report reader shows chapters in your language. **Full text**, **Copy all** and **Save TXT**
+give you the complete original calculation report in English.
+
+**Before making parts:** RatioLab models nominal geometry and ideal motion. Surface measurements use
+sampled geometry. Collisions can occur between samples. Display precision does not set manufacturing tolerances.
+[Review the limits](docs/user-guide.md#accuracy-and-limitations) and verify fits, retention, strength and service life.
+
+## Export and connect to CAD
+
+[Export](docs/user-guide.md#save-load-and-export) the assembly or selected parts as **STEP** solids, **STL** meshes
+or **SVG/DXF** profiles without a CAD app. A complete package includes the project, component lists and calculations.
+
+On desktop, work offline or send models to [SolidCraft](docs/user-guide.md#create-in-solidcraft) or
+[Autodesk Fusion](docs/fusion360.md). The bundled Fusion add-in receives STEP solids and parameters.
+Finish constraining the assembly in CAD. The included [local MCP server](docs/mcp.md) lets an agent edit
+projects and export files without opening the app.
+
+The [browser app](docs/web-app.md) calculates locally using WebAssembly, Web Workers and WebGL.
+Keep downloaded JSON files: clearing site data can erase drafts. Native CAD connections and updates
+are desktop features. The MCP server runs separately from the browser.
 
 ## Download and install
 
-Current release: **0.2.6**.
-
-**Every installer includes Python, GTK, the required libraries and all nine interface languages.**
-Choose your platform; there is no need to install Python or download the source
-code to use the app. The release notes record native CI checks and platform limits.
+**Desktop release 0.2.6** bundles Python, GTK, all required libraries, nine languages and fonts for Chinese and Tamil.
 
 | Your computer | Download | What to do |
 |---|---|---|
@@ -63,98 +111,23 @@ Your system may show an unrecognized-publisher warning or block launch.
 
 [Installation guide, requirements and removal](docs/installation.md) · [All release files and checksums](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.6) · [Changelog](CHANGELOG.md)
 
-## What you can do
-
-- **Build from parameters.** Edit tooth counts, modules, widths, bores and
-  construction options through precise numeric controls.
-- **Explore motion and geometry.** Animate the mechanism, change speeds and
-  supported input/output arrangements, inspect sections and exploded views,
-  and select or measure components.
-- **Keep iterating.** Save projects, undo and redo edits, search finite parameter
-  combinations and run sampled interference checks.
-- **Take the result further.** Export full models or selected components,
-  together with component lists, nominal calculations and project packages.
-
-### 15 mechanism families
-
-| Group | Models and constructions |
-|---|---|
-| **Individual gears** | Spur, helical and joined/separated double-helical gears. |
-| **Planetary and compound reducers** | [Planetary trains](docs/technical/variants.md) and two-rim [Wolfrom / 3K reducers](docs/technical/wolfrom.md), including helical constructions. |
-| **Cycloidal and strain-wave reducers** | [Single- or dual-disc cycloidal drives](docs/tutorials/cycloidal-drive-generator.md) and [strain-wave constructions](docs/technical/strain-wave.md). |
-| **Parallel and internal gearing** | [Single-, two- and three-stage parallel-shaft reducers](docs/technical/parallel.md), plus internal gear pairs. |
-| **Intersecting and offset axes** | Standalone [bevel](docs/technical/bevel-pair.md), [hypoid](docs/technical/hypoid.md) and [face-gear](docs/technical/face-gears.md) pairs. |
-| **Worm and linear drives** | [Worm pairs](docs/technical/worm.md) and finite [rack-and-pinion drives](docs/technical/rack.md). |
-| **Differentials** | [Bevel differentials](docs/technical/differential.md) with wrist or classic configurations. |
-
-Available variants depend on the family. The linked guides explain each
-construction, its assumptions and its geometric checks.
-
-## Export and connect to CAD
-
-| Output | Use it for |
-|---|---|
-| **STEP** | Solid geometry for continuing a design in CAD. |
-| **STL** | Meshes for slicers and 3D-printing workflows. |
-| **SVG / DXF** | 2D profile exchange. |
-| **Project JSON** | Reopening and editing the original RatioLab parameters. |
-| **Component lists, reports and packages** | Taking component data, nominal calculations and related exports with the model. |
-
-Standalone exports work without a CAD application. On desktop, you can also
-send models to [SolidCraft](docs/user-guide.md#create-in-solidcraft) or [Autodesk Fusion](docs/fusion360.md).
-Fusion uses the included add-in to receive STEP solids and RatioLab parameter
-metadata. CAD import does not create a fully constrained mechanical assembly.
-
-## Start a design
-
-1. Open the app and choose a family and construction from the illustrated catalog.
-2. Set dimensions and supported assembly options; inspect the preview and motion.
-3. Save your project, then choose **Export…** for CAD, printing files or a project package.
-
-For a guided first project, follow the [planetary reducer tutorial](docs/tutorials/planetary-gear-generator.md)
-or the [cycloidal reducer tutorial](docs/tutorials/cycloidal-drive-generator.md).
-Both include downloadable example projects. More configurations are in
-[`examples/`](examples/).
-
 ## Documentation
 
-[User guide](docs/user-guide.md) · [Browser guide](docs/web-app.md) · [MCP and agent tools](docs/mcp.md) · [Drive connections](docs/technical/io-models.md) · [Calculations](docs/technical/calculations.md)
-
-Browse the [documentation index](docs/README.md) for task-based links, including
-[tooth-tip treatments](docs/tooth-tips.md), [desktop themes and Settings](docs/preferences.md)
-and [keyboard/mouse presets](docs/keyboard-shortcuts.md). The guides describe
-the current source tree; downloaded installers and the hosted app can differ.
-The [Rust engine guide](docs/technical/rust-kernel.md) explains native/Wasm
-execution, exact inputs and the limits of sampled geometry.
-
-## Current limits
-
-RatioLab generates nominal geometry and ideal motion. Construction checks,
-clearances and numerical sampling limits are recorded in the model and its
-calculation report; they do not certify strength, service life or manufacturing
-readiness. Interference checks and measurements use sampled surfaces. Complete
-connections, retention, supports and manufacturing choices in CAD as required
-by the selected construction.
-
-Read the [accuracy and limitations](docs/user-guide.md#accuracy-and-limitations)
-and the relevant family guide before using exported designs for a physical mechanism.
+- **Worked projects:** [Planetary gearbox](docs/tutorials/planetary-gear-generator.md) · [Cycloidal reducer](docs/tutorials/cycloidal-drive-generator.md) · [More examples](examples/) · [Illustrated Tools exercises for desktop 0.2.2](docs/tutorials/tools.md)
+- **Workspace:** [Documentation index](docs/README.md) · [Settings and themes](docs/preferences.md) · [Keyboard and mouse](docs/keyboard-shortcuts.md)
+- **Technical references:** [Input and output connections](docs/technical/io-models.md) · [Tooth tips](docs/tooth-tips.md) · [Rust engine and numerical precision](docs/technical/rust-kernel.md)
 
 ## Community
 
-Join the [RatioLab Discord](https://discord.gg/G8NVHNg6J) to share designs, ask
-questions and give feedback. For a reproducible problem, [open an issue](https://github.com/NoOneExceptEnderk/RatioLab/issues)
-with your RatioLab version, operating system, steps and an example project if possible.
+Visit the [website](https://ratiolab.dev) or share a design on [Discord](https://discord.gg/G8NVHNg6J).
+When [reporting a problem](https://github.com/NoOneExceptEnderk/RatioLab/issues), include your version, operating system,
+steps and a sample project if possible. For unclear translations, include the language and a screenshot.
 
-## Contribute
+[Contribute examples, documentation, translations or code](CONTRIBUTING.md) · [Build from source](docs/development.md) · [Source](src/) · [Tests](tests/) · [Docs](docs/)
 
-Contributions can include example projects, documentation, translation corrections,
-reproducible bug reports or code. Start with [CONTRIBUTING.md](CONTRIBUTING.md)
-for setup and project conventions, or the [development guide](docs/development.md)
-to build from source. Application code is in [`src/`](src/), tests in [`tests/`](tests/)
-and documentation in [`docs/`](docs/).
+[![Support RatioLab on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/X0M22AB2SK)
 
 ## License
 
-Copyright © 2026 **NoOneExceptEnderk**. Licensed under [GNU GPL version 3 only](LICENSE)
-(`GPL-3.0-only`). See [COPYRIGHT](COPYRIGHT) for attribution and notices.
-Third-party components retain their own licenses.
+Copyright © 2026 **NoOneExceptEnderk**. Licensed under [GNU GPL version 3 only](LICENSE) (`GPL-3.0-only`).
+See [COPYRIGHT](COPYRIGHT) for attribution and notices. Third-party components retain their own licenses.

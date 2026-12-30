@@ -538,7 +538,13 @@ The footer **Calculation report** shows results and warnings; **Export… → BO
 
 ## Kinematic arrangements
 
-The ratio is input/output. Planetary, cycloidal and strain wave solve all six member permutations with zero speed for the fixed member. The two-stage planetary propagates speed and sign between the two stages. Parallel-axis and internal-ring pairs allow input and output to be swapped. Worm drives use worm input and wheel output. See [IO-MODELS.md](io-models.md).
+The ratio is input/output. Conventional planetary, cycloidal and strain-wave
+variants solve all six member permutations with zero speed for the fixed
+member. Conventional two-stage planetary variants propagate speed and sign
+between the stages. [Mixed multistage](mixed.md) also propagates signed speed
+but uses fixed stage roles. Parallel-axis and internal-ring pairs allow input
+and output to be swapped. Worm drives use worm input and wheel output.
+See [input and output connections](io-models.md).
 
 
 ## Strain-wave backdrivability

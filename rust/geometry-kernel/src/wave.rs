@@ -183,6 +183,13 @@ pub fn call(op: &str, a: &Value) -> Result<Value> {
 
 fn material_vertices(a: &Value) -> Result<Value> {
     let placement = crate::solid::Part::read(&a["part"])?;
+    // The CPU interference consumer still interprets these rows in world XY.
+    // Only the renderer entry point below accepts placed reference vertices.
+    if !placement.frame.is_empty() {
+        return Err(
+            "Unknown deformation: supported strain-wave material coordinates are required".into(),
+        );
+    }
     Ok(json!(material_vertex_rows(&placement, &a["metadata"])?))
 }
 
@@ -191,10 +198,7 @@ pub(crate) fn material_vertex_rows(
     metadata: &Value,
 ) -> Result<Vec<([f64; 3], [f64; 3])>> {
     use std::collections::HashMap;
-    if metadata["schema"] != "ratiolab.wave-map/1"
-        || placement.axis_x
-        || !placement.frame.is_empty()
-    {
+    if metadata["schema"] != "ratiolab.wave-map/1" || placement.axis_x {
         return Err(
             "Unknown deformation: supported strain-wave material coordinates are required".into(),
         );
@@ -202,7 +206,6 @@ pub(crate) fn material_vertex_rows(
     let axes: [f64; 2] = serde_json::from_value(metadata["ellipse_axes_mm"].clone())
         .map_err(|_| "Invalid strain-wave material map dimensions")?;
     let wave = Wave::new(axes[0], axes[1], n(metadata, "pitch_radius_mm", 0.)?)?;
-    let center = placement.center;
     let mut indices: HashMap<[u64; 3], usize> = HashMap::new();
     let mut result: Vec<([f64; 3], [f64; 3])> = Vec::new();
     for station in &placement.stations {
@@ -235,7 +238,7 @@ pub(crate) fn material_vertex_rows(
                 }
                 let vertex = placement.point(*xy, station.z, 0.);
                 let [x, y] = wave.map(material[0], material[1], material[2], 0., 0.)?;
-                if (x + center[0] - vertex[0]).hypot(y + center[1] - vertex[1]) > 1e-7 {
+                if (x - xy[0]).hypot(y - xy[1]) > 1e-7 {
                     return Err("Strain-wave material references do not reconstruct the nominal shared surface".into());
                 }
                 let key = vertex.map(|x| if x == 0. { 0 } else { x.to_bits() });

@@ -14,7 +14,9 @@ python3 -m http.server 8872 --bind 127.0.0.1 --directory _site
 
 The wrapper creates `website/.venv`, installs only the two pinned pure-Python dependencies in `website/requirements.txt`, and builds both the site and the browser app. Normal builds fetch or reuse six exact size/SHA256-pinned runtime files through `scripts/fetch-web-runtime.py` in ignored `work/webapp-runtime`; there is no CDN fallback at runtime. It does not install RatioLab, GTK or native CAD dependencies. To reuse an existing isolated environment, set `RATIOLAB_SITE_VENV`; `RATIOLAB_SITE_PYTHON` selects the interpreter used to create a new environment.
 
-Each normal build queries GitHub's public latest-release API and requires all seven uploaded installer/checksum assets of a public stable release. Missing assets, API failures and invalid canonical sources fail the build while preserving previous output. Successful discovery refreshes `website/release.json`; no GitHub token is needed. The checked-in cache is a verified public release record, not a substitute for refreshing it before publication.
+Each normal build queries GitHub's public latest-release API and requires all seven uploaded installer/checksum assets of a public stable release. Missing assets, API failures and invalid canonical sources fail the build while preserving previous output. Successful discovery refreshes `website/release.json`. Refresh this record before publication.
+
+Local builds need no GitHub token. The website workflow uses its temporary read-only Actions token for the release metadata request to avoid the shared anonymous API rate limit. The builder rejects redirects for this request and removes the token from the environment before starting other processes.
 
 After dependencies are installed, rebuild without network access using the validated cache:
 

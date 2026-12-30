@@ -8,7 +8,7 @@ import cad_export
 import stl_export
 from geometry import generate
 import test_workspace_theme_preferences as fixtures
-from test_interference_gui import wait_until
+from test_interference_gui import pump, wait_until
 
 
 class ToothTipGuiTests(unittest.TestCase):
@@ -23,6 +23,53 @@ class ToothTipGuiTests(unittest.TestCase):
         app.load_config_data(dict(format='solidcraft-riduttori/1',family=family,parameters=d.values),path)
         self.assertTrue(wait_until(lambda:not app.pending and app.canvas.get_mapped()))
         return d
+
+    def test_member_disclosures_keep_independent_state_and_focus(self):
+        import gui_workflow
+        app = self.launch()
+        self.load(app, 'planetary')
+        app.workspace_paned.set_position(230)
+        sun = app.geometry_group_boxes['tooth_tips_sun']._section
+        planets = app.geometry_group_boxes['tooth_tips_planet']._section
+        field = app.inputs['sun_topping_mm']
+        step = app.tooth_tips.step_inputs['sun_topping_mm']
+        token = app.document.token
+        pump(.15)
+        # A whole row is clickable even when the name is short.
+        self.assertGreaterEqual(sun.get_height(), 34)
+        self.assertEqual(planets.get_label_widget().get_layout().get_line_count(), 1)
+        self.assertTrue(sun.grab_focus())
+        app.win.get_focus().activate()
+        self.assertTrue(wait_until(lambda: field.get_mapped() and step.get_mapped()))
+        planets.activate()
+        sun.activate()
+        sun.activate()
+        self.assertTrue(wait_until(lambda: app.inputs['planet_topping_mm'].get_mapped()))
+        self.assertTrue(sun.get_expanded() and planets.get_expanded())
+        sun.activate()
+        self.assertTrue(wait_until(lambda: not field.get_mapped()))
+        self.assertTrue(planets.get_expanded())
+        app.error_field = 'sun_topping_mm'
+        gui_workflow.reveal_error(app)
+        self.assertTrue(field.get_mapped())
+        self.assertTrue(app.win.get_focus().is_ancestor(field) or field.has_focus())
+        self.assertEqual(app.document.token, token)
+
+    def test_wrapped_member_titles_fit_their_collapsed_rows(self):
+        app = self.launch()
+        self.load(app, 'planetary')
+        app.workspace_paned.set_position(230)
+        app.language.change('it')
+        app.text_size.set_selected(2)
+        pump(.4)
+        self.assertEqual(app.parameter_panel.get_width(), 230)
+        for member in ('sun', 'planet', 'ring'):
+            section = app.geometry_group_boxes['tooth_tips_' + member]._section
+            title = section.get_label_widget()
+            ok, bounds = title.compute_bounds(section)
+            self.assertTrue(ok)
+            self.assertGreaterEqual(bounds.get_y(), 0)
+            self.assertLessEqual(bounds.get_y() + bounds.get_height(), section.get_height())
 
     def test_controls_refresh_geometry_undo_redo_and_actual_gl_frame(self):
         a=self.launch();self.load(a,'spur')

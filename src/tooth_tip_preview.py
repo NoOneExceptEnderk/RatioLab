@@ -3,9 +3,10 @@
 """View-only tooth focus, using the kernel's original construction and placement."""
 from dataclasses import dataclass, replace
 from array import array
-from math import atan2, cos, sin, radians, pi, hypot
+from math import atan2, radians, hypot
 
-from geometry import Part, profile_sections
+from geometry import profile_sections
+from tooth_view import cylindrical_view
 from rust_geometry import call, control_check
 from solid_geometry import point
 from tooth_tips import KEYS, key, members
@@ -147,63 +148,12 @@ def _prepare(design,index,base_scene=None,visible_indices=None):
     sections follow the actual source's corresponding sweep/station frames.
     """
     from preview3d import build_scene
-    from geometry_quality import part as representation_part
-    part = representation_part(design, design.parts[index], 'preview')
-    source = part.profile_metadata.get('tip_preview_source', {})
-    head = call('tooth_tip_preview', dict(source=source,
-                 profile=part.profile_metadata.get('tooth_profile', {})))
-    m = head['normal_module_mm']
-    band = min(2*m, (part.width-part.gap)/2 if part.double else part.width)*.9
-    bottom, top = part.width-band, part.width
-    linear = source['kind'] == 'linear'
-    rows = profile_sections(part)
-    frames = []
-    previous = 0.
-    for z, angle, outer in rows:
-        control_check()
-        rotation = radians(angle)
-        dx = dy = 0.
-        if linear:
-            # The rack's first three base/end vertices stay fixed. The next
-            # corresponding vertex is a tooth root and follows the helix.
-            dx, dy = (outer[3][i]-part.outer[3][i] for i in (0, 1))
-        elif outer is not part.outer and outer != part.outer:
-            a, b = part.outer[0], outer[0]
-            rotation += atan2(a[0]*b[1]-a[1]*b[0], a[0]*b[0]+a[1]*b[1])
-        rotation += round((previous-rotation)/(2*pi))*2*pi
-        frames.append((z, rotation, dx, dy))
-        previous = rotation
-
-    def at(z):
-        for a, b in zip(frames, frames[1:]):
-            if a[0] <= z <= b[0] and b[0] > a[0]:
-                f = (z-a[0])/(b[0]-a[0])
-                return tuple(a[i]+f*(b[i]-a[i]) for i in (1, 2, 3))
-        return frames[-1][1:]
-
-    def placed_xy(q, z):
-        angle, dx, dy = at(z)
-        c, s = cos(angle), sin(angle)
-        return (q[0]*c-q[1]*s+dx, q[0]*s+q[1]*c+dy)
-
-    levels = sorted({bottom, top, *(z for z, *_ in frames if bottom < z < top)})
-    ghosts = []
-    for polygon in head['polygons']:
-        stations = [dict(z=z, outer=[placed_xy(q, z) for q in polygon], holes=[])
-                    for z in levels]
-        ghosts.append(Part('Removed tooth material', stations[0]['outer'],
-            width=part.width, z=part.z, center=part.center, frame=part.frame,
-            axis_x=part.axis_x, stations=stations, color=(1., .48, .12),
-            surface_tolerance_mm=part.surface_tolerance_mm))
-    base=base_scene or build_scene(design,True,True,frame_explosion=True)
+    view = cylindrical_view(design, index)
+    part = view.reference_part
+    ghosts = view.ghosts
+    base = base_scene or build_scene(design, True, True, frame_explosion=True)
     local_scene = build_scene(replace(design, parts=[part, *ghosts]), True, True)
-    z = top
-    xy = placed_xy(head['target_xy'], z)
-    target = point(part, xy, z, 0.)
-    rotation = at(z)[0]
-    direction,up=_plane(part,head['direction_xy'],rotation)
-    back=point(part,xy,bottom,0.)
-    depth=max(0.,sum((a-b)*n for a,b,n in zip(target,back,direction)))
-    scene,occluded=_context(design,index,local_scene,target,direction,up,2.4*m,base,visible_indices,depth)
-    return Detail(scene, index, target, direction, 2.4*m, part.name,
-                  len(ghosts), (bottom, top),up,occluded)
+    scene, occluded = _context(design, index, local_scene, view.target, view.direction,
+                               view.up, view.radius, base, visible_indices, view.depth)
+    return Detail(scene, index, view.target, view.direction, view.radius, part.name,
+                  len(ghosts), view.band_mm, view.up, occluded)

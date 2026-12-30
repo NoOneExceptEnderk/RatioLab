@@ -17,9 +17,11 @@ APP_ID = 'local.solidcraft.reducers'
 MIN_GTK = (4, 12, 0)
 PREFERENCES_FILENAME = 'ui-preferences.json'
 LEGACY_PREFERENCES_FILENAME = 'preferenze-ui.json'
-UI_DEFAULTS = dict(theme='dark', language='en', text_scale=1, hover_help=True,
+ANIMATION_MODES = ('on', 'off', 'system')
+UI_DEFAULTS = dict(theme='dark', language='en', text_scale=1, hover_help=True, animations='on',
                    zoom_speed=1, rotation_speed=1, invert_zoom=False, mouse_navigation='ratiolab',
-                   theme_customizations=theme_defaults(), tooth_tip_steps={}, mcp_workspace='')
+                   theme_customizations=theme_defaults(), tooth_tip_steps={}, mcp_workspace='',
+                   stage_snap=True, stage_increment=15)
 
 
 def ui_preferences(data):
@@ -43,6 +45,8 @@ def ui_preferences(data):
             continue
         elif key == 'theme':
             valid = isinstance(value, str) and value in ('dark', 'light')
+        elif key == 'animations':
+            valid = value in ANIMATION_MODES
         elif key == 'language':
             valid = isinstance(value, str) and value in ('en','it','es','fr','de','pt','ru','zh-CN','ta')
         elif key == 'mouse_navigation':
@@ -50,6 +54,8 @@ def ui_preferences(data):
             valid = isinstance(value, str) and value in PROFILES
         elif key == 'mcp_workspace':
             valid = isinstance(value, str) and '\x00' not in value and Path(value).is_absolute()
+        elif key == 'stage_increment':
+            valid = type(value) in (int, float) and 0 < value <= 360
         elif type(default) is bool:
             valid = type(value) is bool
         else:

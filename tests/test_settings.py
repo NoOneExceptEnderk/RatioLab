@@ -47,7 +47,9 @@ class DesktopLanguageTests(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
-        self.environment = patch.dict(os.environ, XDG_CONFIG_HOME=str(root/'config'),
+        # macOS uses ~/Library. Keep the temporary home through close_apps.
+        self.environment = patch.dict(os.environ, HOME=str(root), USERPROFILE=str(root),
+            XDG_CONFIG_HOME=str(root/'config'),
             XDG_DATA_HOME=str(root/'data'), APPDATA=str(root/'config'),
             LOCALAPPDATA=str(root/'data'), RATIOLAB_UPDATE_CHECK='0')
         self.environment.start()

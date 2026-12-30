@@ -76,10 +76,10 @@ class WorkspaceThemeTests(unittest.TestCase):
         self.box.append(spin)
         self.show()
         text = next(w for w in descendants(spin) if w.get_css_name() == 'text')
-        self.assert_color(text, (233, 238, 244))
+        self.assert_color(text, (244, 246, 247))
         spin.set_sensitive(False)
         pump()
-        self.assert_color(text, (172, 185, 201))
+        self.assert_color(text, (170, 182, 192))
 
     def test_primary_button_children_and_semantic_labels_keep_their_colors(self):
         plain = Gtk.Label(label='Regular text')
@@ -91,13 +91,13 @@ class WorkspaceThemeTests(unittest.TestCase):
         for widget in (plain, primary, menu, muted, error, warning):
             self.box.append(widget)
         self.show()
-        self.assert_color(plain, (233, 238, 244))
+        self.assert_color(plain, (244, 246, 247))
         for button in (primary, menu):
             label = next(w for w in descendants(button) if isinstance(w, Gtk.Label))
-            self.assert_color(label, (16, 42, 44))
-        self.assert_color(muted, (172, 185, 201))
-        self.assert_color(error, (255, 177, 165))
-        self.assert_color(warning, (239, 191, 121))
+            self.assert_color(label, (9, 34, 31))
+        self.assert_color(muted, (170, 182, 192))
+        self.assert_color(error, (255, 170, 164))
+        self.assert_color(warning, (255, 205, 134))
 
     def test_popover_and_list_rows_inherit_the_workspace_palette(self):
         menu = Gtk.MenuButton(label='Open')
@@ -118,8 +118,8 @@ class WorkspaceThemeTests(unittest.TestCase):
         popup.popup()
         rows.select_row(row_label.get_parent())
         pump()
-        self.assert_color(label, (233, 238, 244))
-        self.assert_color(row_label, (233, 238, 244))
+        self.assert_color(label, (244, 246, 247))
+        self.assert_color(row_label, (244, 246, 247))
 
     def test_light_palette_updates_existing_dialog_popover_and_native_children(self):
         spin = Gtk.SpinButton.new_with_range(0, 100, 1)
@@ -159,7 +159,7 @@ class WorkspaceThemeTests(unittest.TestCase):
         for _ in range(4):
             pump()
         for widget in (spin_text, popup_label, dialog_label):
-            self.assert_color(widget, (233, 238, 244))
+            self.assert_color(widget, (244, 246, 247))
 
 
 if __name__ == '__main__':

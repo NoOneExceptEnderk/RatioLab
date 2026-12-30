@@ -7,6 +7,12 @@ import {webModules} from './webapp_modules.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url)),graph=webModules(root);
 const t=(await graph.load('./themes.js')).namespace,c=(await graph.load('./controls.js')).namespace;
 const {palettes,chords}=JSON.parse(fs.readFileSync(0,'utf8'));
+for (const f of palettes) {
+  const {mode,config}=t.importTheme(f.exported,t.themeDefaults());
+  const colors=t.themePalette(mode,config);
+  assert.deepEqual(t.finishMatrix(colors,t.viewPalette(mode,config)),f.matrix);
+  assert.equal(t.accentInk(colors.accent,colors.selected),f.ink);
+}
 for(const f of palettes){assert.deepEqual(t.themePalette(f.mode,f.config),f.colors);assert.deepEqual(t.viewPalette(f.mode,f.config),f.viewport);assert.deepEqual(t.exportTheme(f.mode,f.config),f.exported);const imported=t.importTheme(f.exported,t.themeDefaults());assert.deepEqual(t.themePalette(imported.mode,imported.config),f.colors);}
 assert.throws(()=>t.importTheme('{broken',{}));assert.throws(()=>t.importTheme({...palettes[0].exported,unexpected:1},{}));
 assert.throws(()=>t.importTheme({...palettes[0].exported,colors:{accent:'red'}},{}));
@@ -20,8 +26,19 @@ const custom=c.presetBindings();custom['view-fit']=['g'];c.validateBindings(cust
 globalThis.document=new EventTarget();const p=(await graph.load('./preferences.js')).namespace;
 const prefs=structuredClone(p.DEFAULTS),calls=[],target={tagName:'CANVAS'},controller=new c.ShortcutController({preferences:prefs,run:command=>calls.push(command),viewport:t=>t===target,blocked:()=>false,changed(){}});
 function key(key,{node=target,ctrl=false,alt=false,shift=false,meta=false}={}){let prevented=false;controller.keydown({key,target:node,ctrlKey:ctrl,altKey:alt,shiftKey:shift,metaKey:meta,preventDefault(){prevented=true;},stopImmediatePropagation(){}});return prevented;}
+for(const [stroke,name] of [
+  ['1','Front view'],['2','Rear view'],['3','Right view'],['4','Left view'],
+  ['5','Top view'],['6','Bottom view'],['Home','Isometric view'],
+]){
+  assert.equal(key(stroke),true);
+  assert.equal(c.COMMANDS[calls.pop()],name);
+  assert.throws(()=>controller.assign('view-fit',[stroke]),error=>c.COMMANDS[error.command]===name);
+}
 for(const preset of Object.keys(c.CONTROL_PRESETS)){const zoom=prefs.zoom_speed;controller.applyPreset(preset);assert.equal(prefs.mouse_navigation,preset);assert.equal(prefs.zoom_speed,zoom);}
+assert.equal(c.COMMANDS.close,undefined);
 controller.applyPreset('freecad');key('v');key('f');assert.equal(calls.pop(),'view-fit');
+key('2');assert.equal(calls.pop(),'view-top');
+key('0');assert.equal(calls.pop(),'view-iso');
 key('v');controller.cancelSequence();key('f');assert.equal(calls.length,0);
 assert.equal(key('v',{node:{tagName:'INPUT'}}),false);assert.equal(key('z',{node:{tagName:'INPUT'},ctrl:true}),false);
 assert.equal(key('s',{meta:true}),true);assert.equal(calls.pop(),'save');

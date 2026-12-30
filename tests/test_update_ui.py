@@ -4,6 +4,7 @@
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import threading
 import time
 import unittest
@@ -168,6 +169,76 @@ class UpdateUITests(unittest.TestCase):
         for hidden in ('Unreleased','Future item','javascript:','## Fixed','**Readable**'):
             self.assertNotIn(hidden,text)
         self.assertTrue(all(not label.get_use_markup() for label in values))
+
+
+class UpdateProgressTests(unittest.TestCase):
+    def test_accessible_progress_follows_the_visible_caption_and_then_the_byte_counts(self):
+        if not Gtk.init_check() or Gdk.Display.get_default() is None:
+            self.skipTest('GTK display required')
+        window = Gtk.Window()
+        self.addCleanup(window.destroy)
+        app = SimpleNamespace(win=window, get_windows=lambda: [window], connect=lambda *_: None,
+                              workspace_preferences={'language': 'en'}, language_popover=Gtk.Popover(),
+                              navigation_cube=SimpleNamespace(refresh_language=lambda *_: None),
+                              gear_measurement=SimpleNamespace(refresh_language=lambda *_: None))
+        language = language_ui.Controller(app)
+        self.addCleanup(language.stop)
+        # Forward to GTK; GI exposes the presence but not the value of VALUE_TEXT.
+        original = Gtk.Accessible.update_property
+        values = {}
+        prop = Gtk.AccessibleProperty.VALUE_TEXT
+
+        def record(widget, properties, texts):
+            original(widget, properties, texts)
+            if isinstance(widget, Gtk.ProgressBar) and prop in properties:
+                values[widget] = texts[properties.index(prop)]
+
+        def check(expected):
+            bar = controller.progress_bar
+            caption, = [child for child in bar if isinstance(child, Gtk.Label)]
+            self.assertEqual(caption.get_text(), expected)
+            self.assertEqual(bar.get_text(), expected)
+            self.assertEqual(values.get(bar), expected)
+            self.assertTrue(Gtk.test_accessible_has_property(bar, prop))
+
+        with TemporaryDirectory() as directory, \
+             patch.object(Path, 'home', return_value=Path(directory)), \
+             patch.object(update_ui.app_paths, 'config_dir', return_value=Path(directory)), \
+             patch.object(update_ui.app_paths, 'save_preferences'), \
+             patch.object(update_ui.updates, 'Preferences'), \
+             patch.object(Gtk.Accessible, 'update_property', record):
+            app.BASE = Path(directory)
+            controller = update_ui.Controller(app, lambda *_: None, fetch=self.fail, launch=self.fail,
+                                              detect=self.fail, download=self.fail, prepare=self.fail, cache=directory)
+            self.addCleanup(controller.close)
+            controller.window = window
+            controller.job_box = Gtk.Box()
+            window.set_child(controller.job_box)
+            controller.downloading = True
+            controller._job_widgets()
+            window.present()
+            for code in ('en', 'it', 'zh-CN', 'en'):
+                language.choices[code].set_active(True)
+                language.refresh()
+                with self.subTest(start=code):
+                    check(language_ui.catalog()['translations'][code]['Downloading and verifying…'])
+
+            language.choices['it'].set_active(True)
+            controller._progress(controller.job_serial, None, 1258291, 3565158)
+            for code in ('it', 'zh-CN', 'en'):
+                language.choices[code].set_active(True)
+                with self.subTest(progress=code):
+                    check('1.2 MiB / 3.4 MiB')
+                    self.assertEqual(controller.progress_bar.get_fraction(), 1258291/3565158)
+
+            language.choices['zh-CN'].set_active(True)
+            controller._job_widgets()
+            language.refresh()
+            with self.subTest(reopened='zh-CN'):
+                check(language_ui.catalog()['translations']['zh-CN']['Downloading and verifying…'])
+            controller._progress(controller.job_serial, None, 1258291, 0)
+            language.choices['en'].set_active(True)
+            check('1.2 MiB')
 
 
 if __name__=='__main__':unittest.main()

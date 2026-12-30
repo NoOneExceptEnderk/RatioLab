@@ -3,11 +3,41 @@
 """Live catalog coverage and mechanically distinct help conventions."""
 import unittest
 from parameter_help import lookup, coverage_rows, COMMON, OPTIONS, OPTION_LABELS, CHECK_LABELS
-from geometry import FAMILIES, VARIANTS
+
+
+class MixedHelpTests(unittest.TestCase):
+    def test_stage_controls_with_and_without_editor_context(self):
+        fields = 'sun planet planets kind body module pinion wheel angle spacing'.split()
+        for stage in range(1, 5):
+            for field in fields + (['link'] if stage > 1 else []):
+                key = f'{field}{stage}'
+                self.assertTrue(lookup('planetary', key, {'variant': 'mixed'}).effect)
+                self.assertTrue(lookup('planetary', key).meaning)
+        for key in ('sun5', 'link1', 'unknown'):
+            with self.assertRaises(KeyError):
+                lookup('planetary', key, {'variant': 'mixed'})
+
+    def test_shared_fields_keep_legacy_help(self):
+        for family, key in [('planetary', 'sun2'), ('planetary', 'planet2'),
+                            ('parallel', 'module2'), ('parallel', 'wheel3')]:
+            self.assertEqual(lookup(family, key, {'variant': 'two_stage'}), COMMON[key])
+            self.assertEqual(lookup(family, key), COMMON[key])
+            self.assertNotEqual(lookup('planetary', key, {'variant': 'mixed'}), COMMON[key])
+
+    def test_train_and_construction_controls(self):
+        for family in ('planetary', 'parallel'):
+            help_text = lookup(family, 'variant').meaning
+            self.assertIn('spur, helical or double-helical', help_text)
+            self.assertNotIn('Mixed', help_text)
+            self.assertNotIn('two', help_text)
+        self.assertIn('1–4', lookup('planetary', 'stage_count').meaning)
+        self.assertIn('Signed', lookup('planetary', 'input_rpm', {'variant': 'mixed'}).meaning)
+        self.assertIn('Standard', lookup('parallel', 'construction_preset').effect)
 
 
 class ParameterHelpTests(unittest.TestCase):
     def test_live_family_variant_matrix_has_no_missing_controls(self):
+        from geometry import FAMILIES, VARIANTS
         rows = coverage_rows()
         self.assertEqual({r['family'] for r in rows}, set(FAMILIES))
         self.assertEqual(len(rows), sum(len(VARIANTS.get(f, {None: None})) for f in FAMILIES))
@@ -40,7 +70,7 @@ class ParameterHelpTests(unittest.TestCase):
 
     def test_drive_connections_distinguish_pairs_and_triples(self):
         self.assertIn('two meshing', lookup('parallel', 'io_scheme').meaning)
-        self.assertIn('remaining member is fixed', lookup('planetary', 'io_scheme').meaning)
+        self.assertIn('remaining member is the output', lookup('planetary', 'io_scheme').meaning)
         self.assertIn('physical eccentric shaft', lookup('cycloidal', 'input_shaft').meaning)
 
     def test_wolfrom_has_compound_layers_ring_output_and_signed_sun_help(self):

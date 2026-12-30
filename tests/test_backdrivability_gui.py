@@ -64,4 +64,7 @@ class WormDriveGuiTests(unittest.TestCase):
         row = app.io_box.get_first_child()
         self.assertEqual(row.get_last_child().get_text(), 'Worm')
         self.assertEqual(row.get_next_sibling().get_last_child().get_text(), 'Wheel')
-        self.assertTrue(app.io_results[0][1].get_text())
+        self.assertEqual(app.io_results, [])
+        self.assertIsNone(row.get_next_sibling().get_next_sibling())
+        from result_controls import items
+        self.assertIn('Output speed', [item[0] for item in items(app.design)])

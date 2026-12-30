@@ -6,15 +6,14 @@ This guide follows the current source tree. Published installers, a local build
 and the hosted browser can differ; check the running version and its release
 notes for feature availability.
 
-Quick paths: [Workspace](#workspace) · [Settings and themes](preferences.md) ·
+Quick paths: [Workspace](#workspace) · [Combine stages](#combine-stages) · [Settings and themes](preferences.md) ·
 [Keyboard/mouse presets](keyboard-shortcuts.md) · [Preview and phase](#preview-and-motion) ·
 [Tooth tips](tooth-tips.md) · [Projects and exports](#save-load-and-export) ·
 [Metrology](#theoretical-gear-metrology) · [Working backlash](#solve-working-backlash).
 
-Parallel reducers have independent **Number of stages** and **Tooth type**
-choices. Two/three-stage shafts can fold in the XY plane; their axes remain
-parallel. Each stage has its own dimensions, helix and optional groove. See
-[parallel trains](technical/parallel.md) for clearance and catalog limitations.
+Choose **Tooth type** for a single planetary stage or a single parallel
+gear pair. To combine stages, use **Manage stages**. A cycloidal drive with
+two opposing discs still forms one stage.
 
 The **Rack and pinion** family converts pinion rotation to finite linear travel
 along +X. Playback stops at its working limit; reverse input speed or reset to
@@ -27,50 +26,167 @@ supports source regeneration independently of preview meshes. Initial native
 SolidCraft coverage is straight extrusions; other CAD constructions retain their
 declared export/prototype limits.
 
+## Combine stages
+
+Start with an ordinary model. For example, set the pinion and wheel of a
+**Parallel shaft reducer**, open the model catalog, choose **Bevel gear pair**
+and select **Add stage**. The first card is the input, the last is the output.
+Drag the new card before the parallel pair to put the bevel at the input, or
+leave it last to turn the output axis. Confirm with **Add stage**.
+
+- Combine up to four compatible single stages: parallel, internal, planetary,
+  bevel, face, hypoid, worm, cycloidal, strain-wave or Wolfrom. Choose the
+  driving member in **Motion** where available. Worm stages use worm input.
+  Connections require round seats and space for shafts and adapters. Rack
+  travel is linear; differentials need additional constraints. Nested trains
+  and **Mixed multistage** cannot be stages. Mixed keeps its own editor.
+- On the desktop, open the stage selector (for example, **Stage 1 of 4**)
+  just above the results. Each row shows the stage number, thumbnail, name
+  and signed ratio. A check mark identifies the active stage. Selecting a
+  row switches the parameter editor and keeps the current view.
+- Choose **Detail** for the selected stage’s results or **Assembly** to
+  highlight that stage in the complete transmission and see the totals.
+  When space is tight, both choices move into the stage selector.
+  Switching stages or views does not create an undo step.
+- Open **Manage stages** at the bottom right of the preview. You can also
+  select a thumbnail here and choose **Edit selected stage** to return to
+  the model controls. **Replace stage** changes only the active one. **Arrange stages**
+  and **Remove stage** operate on the transmission, regardless of the model
+  highlighted in the catalog. Instead of dragging, select a card and activate
+  an arrow, including either end. **Apply order** makes one undoable change.
+  **Escape** or **Cancel** discards the preview.
+- The motion bar sets the signed input RPM of the entire transmission.
+  Input torque and assumed overall efficiency also apply to the entire
+  transmission. You can edit them from any stage. Adding, replacing,
+  reordering or removing stages keeps all three settings. If an older
+  project lists different values, RatioLab uses those of the first stage.
+  Removing a middle stage reconnects its neighbours. A single remaining
+  model returns to the ordinary editor unless a nonzero placement angle
+  or negative input requires a one-stage project.
+- In detail, results use the selected stage’s actual input and output speeds.
+  In **Assembly view**, results show the total ratio, output speed and count.
+  Signs refer to local shaft axes. At zero speed the ratios still apply.
+  The grid in detail sits at the active stage's base. In **Manage stages**,
+  toggle **Previous stage** and **Next stage** independently.
+- On the desktop, **Manage stages → 3D assembly** has its own camera. Switch
+  between **All stages** and **Isolate stage**. In either desktop viewer,
+  click an exposed translucent part to edit its stage. If a neighbour blocks
+  the active stage, it disappears until you orbit clear of it. Your visibility
+  choices stay in effect. The active stage has priority where parts overlap.
+  In the browser, use the thumbnails to switch between isolated stages.
+- In the desktop manager, drag the **Angle (°)** slider or the dot on the
+  **Dial**. **On axis** centres the input shaft; press it again to return to
+  your previous camera. Release to commit one edit, or press **Esc** during
+  the drag to restore the previous angle. **Interstage shafts** highlights
+  the selected stage's connections.
+- Choose **Assembly view** and drag the dot around the selected input shaft,
+  including on coaxial stages. Downstream stages follow. If the shaft is
+  edge-on, orbit the camera. Release for one undoable edit, or press **Esc**
+  to cancel. Click a part to return to its stage in detail.
+- **Snap rotation** starts at 15° from local zero. Choose 1°, 5°, 10°, 15°,
+  30°, 45° or 90°, or apply a decimal increment greater than 0° and at most
+  360°. Half steps round away from zero. Hold **Shift** to rotate freely,
+  or turn snapping off. To bypass snapping, type a signed **Angle (°)** in
+  the manager and press **Enter** or **Apply angle**. Whole turns are kept.
+  In the desktop manager, press **Enter** on the focused dot to edit this field.
+
+The planner checks nominal envelopes and can reject a folded layout. It does
+not certify moving clearance, shaft fits or strength. Placed strain-wave
+motion is prescribed; elastic analysis and interference checking for that
+deformation are unavailable. Combination search and
+working backlash adjustment require a standalone model. See
+[placement and limits](technical/stage-chain.md).
+
 ## Workspace
 
-For company-entered production data and printable inspection records, see
-[component production and inspection sheets](component-sheets.md). The desktop
-action is in **Tools → Components / measure…**, after selecting one part.
+On desktop, click the model thumbnail at the top left to open the illustrated
+catalog. Choose a family and a construction, then **Use model**.
 
-For complete worked examples with screenshots and ready-to-open projects, see the [illustrated Tools walkthroughs (nine languages)](tutorials/tools.md).
+To follow the examples below, download the [20/60 gear pair](../examples/tools-01-base.config.json).
+On GitHub, choose **Download raw file**. In RatioLab, choose **File → Open project…**
+and select the saved `.json` file. The 20-tooth pinion drives the 60-tooth wheel
+at one third of the input speed in the opposite direction.
 
-The application uses the **Technical workspace**: a compact parameter panel on the left with paired primary dimensions and expandable advanced parameters, a dominant 3D preview, a prominent results band below the model and a single motion bar beneath it. **Tools** opens a translucent panel over the preview. The orientation cube and its compact navigation controls stay in the upper-right corner; the sliders icon opens Display options without resizing the preview. The window displays the RatioLab name and RL icon.
+The desktop preview shows the mechanism beside the parameter panel. Read the
+results below the model, then use the motion controls to play, pause or inspect
+a particular phase. The orientation cube and navigation controls are at the
+upper right. The sliders icon opens **Display options** without resizing the preview.
 
-![RatioLab technical workspace](../assets/screenshots/workspace.png)
+![RatioLab desktop workspace with a 20-tooth pinion driving a 60-tooth wheel](../assets/screenshots/workspace.png)
 
-The parameter panel has three tabs:
+**Tools** opens a menu over the preview. Scroll to see all seven entries in a
+short window. Availability depends on the current model:
+
+- [Components / measure…](#components-and-surface-measurements) opens the part list,
+  measurements and [production and inspection sheets](component-sheets.md).
+- [Check interference…](#check-interference) tests sampled positions.
+  [Gear metrology…](#theoretical-gear-metrology) calculates inspection dimensions.
+  [Solve working backlash…](#solve-working-backlash) proposes a new centre distance.
+- [Bill of materials](#bill-of-materials) lists additional parts and mounting requirements.
+  [Calculation report and Model notes](#calculation-report-and-model-notes) open
+  different chapters of the same reader.
+
+**Find combinations…** sits below the model selector. See [combination search](#find-geometric-combinations)
+for quick and advanced searches. The [illustrated Tools exercises](tutorials/tools.md)
+in nine languages show the desktop 0.2.2 Tools revision. Some controls have moved
+or changed names since then. See the [browser guide](web-app.md#use-the-workspace)
+for the web interface.
+
+On desktop and in the browser, the parameter panel has three tabs below the model:
 
 - **Dimensions:** geometry, tooth counts, modules, profiles and clearances.
 - **Motion:** input/output members, operating speed, torque and nominal loads.
 - **Assembly:** bearings, fits, housing/flanges, standard hardware and existing eccentric shaft construction options.
 
-Parameters update the preview and calculations automatically. Main geometry, shafts/bores and output connections are grouped; profile parameters and clearances are under **Advanced**. Nominal operating loads are collapsed under Motion. Read-only results show effective ratio/direction, output speed and a relevant geometric dimension; single gears show pitch diameter, tooth count and width. Nominal torque remains in the operating assumptions and calculation report, rather than appearing as a capacity rating.
+Parameters update the preview and calculations automatically. Main geometry,
+shafts/bores and output connections are grouped. Look under **Advanced tooth
+geometry** for profile parameters and clearances. Nominal operating loads are
+collapsed under **Motion**. Results show the effective ratio and direction,
+output speed and a relevant geometric dimension. For single gears, they show
+pitch diameter, tooth count and width. The calculation report treats nominal
+torque as an operating assumption. It gives no torque capacity rating.
 
 Ordinary dimension edits prepare the next geometry and preview in the background.
 You can continue editing; only the latest matching request replaces the model.
 Export and geometry-dependent tools wait for the accepted result. Explicit
 project loads and refreshes can still take time to finish.
 
-The native **File** menu at the top left contains **New**, **Open…**, **Save**, **Save As…**, **Recent…** and the existing model reset/update commands, grouped by separators with current keyboard shortcuts. The RatioLab logo and name are centered in the title bar; **CAD Connections** and **Export…** remain on its right. The second toolbar begins with **Undo / Redo** and the current model; **Language** and **Settings** are on the right. The document line shows its full path and any unsaved changes. **CAD Connections** opens the SolidCraft and Autodesk Fusion connection chooser. After a successful connection, the main action becomes **Import in SolidCraft** or **Import in Fusion**; the arrow remains available to choose another CAD. Connecting does not import a model. The existing document, parameter and connection checks still apply. An eligible **Update to v…** button appears immediately to its left and opens update notes/options. **Tools** includes the bill of materials, calculation report and notes; the bottom bar shows model status and component count. In the browser, **Model** contains family and variant controls; the horizontal **Dimensions**, **Motion** and **Assembly** navigation beneath them selects the parameter section. The desktop app uses the same horizontal **Dimensions**, **Motion** and **Assembly** bar beneath its compact family and variant selectors. The panel remembers its active section, advanced group and scroll position when choices rebuild its fields. Linked dimensions explain their source and provide **Change source…** to open the relevant Assembly section.
+The panel remembers the active section, advanced group and scroll position when
+your choices change the fields. Linked dimensions explain their source. Use
+**Change source…** to open the relevant **Assembly** section.
+
+The house beside the RatioLab logo opens [your projects](#save-load-and-export).
+**File** groups project commands, recent files, reset and update actions with
+their keyboard shortcuts. The document line identifies the file and unsaved
+changes. The second toolbar has **Undo / Redo** and the current model on the
+left, **Language** and **Settings** on the right. The bottom bar shows model
+status and component count.
+
+At the top right, **CAD Connections** sits beside **Export**. Choose SolidCraft
+or Autodesk Fusion and connect. To send a model, click **Import in SolidCraft**
+or **Import in Fusion** after the document, parameters and connection pass
+their checks. The arrow still lets you switch CAD applications. When available,
+**Update to v…** opens the release notes and update options.
 
 With an analysis tool open, choose **Expand tool** beside **Tools**
 to give the panel the workspace area. **Restore workspace** returns to the
 previous split positions and view without losing selections or tool inputs.
+In panels with a diagram and a form, each side scrolls independently.
 Closing the tool or pressing Escape also restores the workspace.
 
-Hover over a parameter or the **Model & dimensions** heading for a compact adjacent guide. Move into the guide to read or expand its original schematic; leaving both the parameter and guide dismisses it. Use the information button or **F1** for keyboard/touch access, and **Escape** or the close button to dismiss. Passive hover does not move input focus.
+Hover over a parameter or the model name for a compact adjacent guide. Move into the guide to read or expand its original schematic; leaving both the parameter and guide dismisses it. Use the information button or **F1** for keyboard/touch access, and **Escape** or the close button to dismiss. Passive hover does not move input focus.
 
 On desktop, choose **Dark** (default) or **Light** in **Settings → Appearance →
-Color mode**. The browser retains its **Theme** on/off switch. Use **Language** to
+Color mode**. The browser also has theme controls under **Appearance**. Use **Language** to
 change interface text. The choices match the documentation languages: English,
 Italiano, Español, Français, Deutsch, Português (Portugal), Русский, 简体中文 and
 தமிழ். Both choices apply immediately and are remembered for future sessions.
 They do not change numeric text, units, model identifiers, project files or history.
-Parameter explanations, model limits, on-screen reports and technical messages
-use the selected language. Localized schematics use numbered references with
-translated legends. Downloaded reports and structured model data retain their
-canonical content. Desktop preferences are saved in the user profile; web
+Parameter explanations, model limits, technical messages and the desktop
+[report chapters](#calculation-report-and-model-notes) use the selected language.
+Localized schematics use numbered references with translated legends. The full
+original calculation report stays in English. Exported calculation data keep
+their original field names and values. Desktop preferences are saved in the user profile; web
 preferences are saved for the current browser and site. A failed preference save
 keeps the selection for the current session and displays a notice.
 
@@ -116,7 +232,7 @@ scope. See [keyboard and mouse presets and references](keyboard-shortcuts.md).
 The [Settings guide](preferences.md) explains which preferences are shared,
 mode-specific or exported, and how to reset or replace an imported palette.
 
-The **Explode** slider in **View** shows the assembled pose at **0.00**. It opens gradually when the preview geometry can follow a clear translation path. If the path is blocked or cannot be verified for the visible components, the first step opens a clearance gap and the remaining travel increases it up to **1.00**. Moving the slider pauses motion. **Start motion** or **Initial pose** returns to the assembled pose. Geometry exports and package previews use nominal assembly coordinates. Component selection and surface measurements follow the displayed pose. Changing the amount clears existing measurement points.
+The **Explode** slider in **Display options** shows the assembled pose at **0.00**. It opens gradually when the preview geometry can follow a clear translation path. If the path is blocked or cannot be verified for the visible components, the first step opens a clearance gap and the remaining travel increases it up to **1.00**. Moving the slider pauses motion and **Play** reassembles the view, except in [Mixed multistage](#mixed-multistage). **Initial pose** returns to the assembled pose. Geometry exports and package previews use nominal assembly coordinates. Component selection and surface measurements follow the displayed pose. Changing the amount clears existing measurement points.
 
 Double-helical planetary reducers open by stage. The sun, planets and ring of each stage stay in mesh, and parts that cannot slide clear along the display path move together. For the single-stage reducer, show **Supports** or **Housing** to see the opening around the gearset.
 
@@ -168,11 +284,11 @@ These fifteen families are available, in this order:
 | Spur gear | Single involute gear |
 | Helical gear | Adjustable helix angle and hand |
 | Double helical gear | Joined helices or separated by a groove |
-| Planetary gearbox | Spur, helical, double helical, one or two stages |
+| Planetary gearbox | Single stage with spur, helical or double-helical teeth |
 | Cycloidal reducer | Single or dual disc with opposing eccentrics. See the [15:1 worked example](tutorials/cycloidal-drive-generator.md). |
 | Strain wave reducer | Cup, flat cup, silk hat; generated matching ring |
 | Worm and wheel | Cylindrical ZA / ZI with generated wheel |
-| Parallel shaft reducer | One, two or three stages; spur, helical or double helical teeth |
+| Parallel shaft reducer | Single gear pair with spur, helical or double-helical teeth |
 | Internal gear reducer | Fixed axes; spur, helical, double helical |
 | Bevel differential | Wrist or classic configuration; straight or spiral bevel gears |
 | Wolfrom / 3K reducer | Two-rim spur, helical or double helical; sun input, fixed first ring, second ring output |
@@ -182,6 +298,38 @@ These fifteen families are available, in this order:
 | Face gear pair | Generated face wheel and spur/helical/joined or separated double-helical pinion; 90° shaft directions and signed offset |
 
 Unsupported families are rejected by both the interface and generator. Previously exported files remain independent artifacts.
+
+### Mixed multistage
+
+Existing **Mixed multistage** projects open in their original editor.
+For a new transmission, use **Manage stages**. In the original editor,
+use **+** and **−** in **Dimensions** to add a stage or remove
+the last one. Select a stage in **Power path** to edit its type, tooth counts
+and module. Each stage's output drives the next stage's input. Set the first
+input RPM in the motion controls; the path shows each stage's output RPM.
+Planetary stages use sun input, a fixed ring and carrier output. Parallel
+stages use an external spur pinion and wheel and reverse the rotation.
+
+For a parallel stage, type a precise **Wheel angle** (**Angle [°]** on web),
+use a direction button (0°, 90°, 180° or 270°), or open **+Z** Top view and
+drag the wheel handle in the assembled preview. The wheel stays at the
+working centre distance from the pinion; later stages follow the relocated
+axis. Release to apply or press **Esc** while dragging to cancel.
+**Stage spacing** sets a minimum axial distance between successive stages.
+
+In **Assembly**, select the stage's **Carrier** or driven **Wheel** body.
+Ordinary models use a model-wide [Construction preset](technical/variants.md#optional-construction-presets).
+From stage 2 onward, choose a plain solid or hollow **Incoming connection**. These are
+nominal shafts; Mixed has no automatic bearing or hardware selectors, shaped
+shaft connections or alternative drive members.
+
+Signed RPM controls the preview: zero stops motion and negative RPM reverses
+it. **Explode** separates whole stages along the shaft direction while
+allowing playback. **Find combinations…** does not search Mixed trains.
+Save a project to keep editable parameters. STEP, STL and profile exports
+describe nominal assembled geometry, with no animation, CAD joints or native
+mathematical CAD recipe. The [technical reference](technical/mixed.md)
+explains the default undercut warnings, placement and connection limits.
 
 ### Wolfrom / 3K reducer
 
@@ -319,17 +467,33 @@ preview-only; pan and orientation do not edit the project or nominal exports.
 
 **Supports**, **Housing**, **Exploded** and **Section** control the view. Cycloidal output pins remain visible when Supports is disabled, in both single and dual disc variants.
 
-Use the motion controls below the results: **Start motion / Pause**, **Initial
-pose**, a precise RPM entry, the progressive RPM slider and ±1 controls.
-**I/O connections** opens the Motion parameters. Press Enter or leave the RPM entry to apply; decimal
-points and commas are accepted. All inputs at zero freeze the phase. Changing
-only valid RPM preserves the displayed pose.
+Open **Display options** in the viewport to toggle **Phase dimples** and
+**Phase lines** independently. Both move with the part. The
+line follows a diameter through the axis, with aligned segments on either
+side of a bore. It targets a 75% span on the face or along the rack, adjusted
+to the available material. Rotate the view to see marks on the back, such as
+those on the face wheel. The separate **Engrave phase markers** choice in
+**Export → STEP for CAD** controls which marks become part of the solid.
+
+Use **Play / Pause** and **Initial pose** below the results. **I/O connections**
+opens the Motion parameters. Playback uses the project's input RPM on
+desktop and in the browser. The speed slider runs from 0 to 1,000 rpm.
+The ±1 buttons adjust the speed in the selected direction. Click the circular
+arrow to reverse the input at the same speed. At zero you can choose the
+direction for the next slider or ±1 adjustment.
+
+Enter a signed value between −100,000 and +100,000 rpm in the numeric field.
+Press Enter or leave the field to apply it. Decimal points and commas are
+accepted. Above 1,000 rpm the slider stays at its maximum while the model
+uses the full value. Changing speed preserves the displayed pose. All inputs
+at zero freeze the phase.
 
 The **reference phase slider** beside the playback buttons pauses and seeks
 the existing preview motion. For rotary models it shows one 0–360° reference
 turn, which can be only part of a complete labelled assembly cycle. For rack
-models its range follows the finite working stroke and the readout shows travel
-in mm. It follows playback and Initial pose automatically. Seeking does not
+models its range follows the finite working stroke. The readout shows position
+in mm, and **Motion → Remaining travel** shows the distances to the −X and +X
+limits. Both follow playback and **Initial pose** automatically. Seeking does not
 change RPM, tooth clocking, model dimensions, Undo history or export geometry.
 It returns an exploded preview to the assembled view. Invalid/pending geometry,
 unsupported motion and all-zero operating rates disable the slider.
@@ -339,21 +503,28 @@ applied speed. Release the slider to apply the final value as one Undo step.
 Keyboard adjustments apply on key release; Save/Export also confirms a pending
 slider choice. Cancelling the gesture leaves the applied speed unchanged.
 
-Starting motion returns from exploded view to the assembly pose. At high speeds, video sampling may cause visual aliasing.
+Starting motion returns from exploded view to the assembly pose, except in
+Mixed multistage. At high speeds, video sampling may cause visual aliasing.
 
 Animation illustrates kinematics. It does not verify continuous contact, collisions, force, fatigue or usable travel. CAD and STL exports use the nominal assembly pose; package previews use the nominal pose and chosen export scope while preserving the displayed view.
 
 The preview panel shows geometry warnings for single-gear undercut and gear-pair interference. They update from calculation data when dimensions change; full warnings remain available in the calculation report and model notes.
 
-**Check interference…** opens a discrete 3D check of every component, including
-hidden supports and housing. Choose the phase step, boundary tolerance in mm
-and time limit, then **Check cycle**. The full labelled orientation/orbit period
-is computed from the actual motion plan; the report distinguishes that period
-from a truncated prefix. The worker reports progress and supports Cancel.
-Select a result to highlight its two components at the reported phase; the
-preview overlay and **Restore preview** leave this temporary inspection view.
-Parameters, Undo history and export geometry do not change. Editing, invalid
-input, document replacement and closing invalidate obsolete results immediately.
+### Check interference
+
+On desktop, **Tools → Check interference…** checks every component, including
+hidden supports and housing. Choose a **Motion resolution**: **Quick** (30°),
+**Intermediate** (10°), **Fine** (2°) or **Manual**. Review the predicted pose
+count, boundary tolerance in mm and time limit, then choose **Start check**.
+You can follow progress or **Cancel**. For periodic motion, the report compares
+the full period of the labelled parts’ orientations and orbits with the portion
+actually checked. For **Rack and pinion**, the check samples the rack’s finite
+working stroke. There is no rotational period.
+
+Select a finding to highlight both parts at the reported phase. **Restore preview**
+returns to your previous view. Filtering the list leaves all findings in the
+report. The check leaves parameters, Undo history and export geometry unchanged.
+Edits, invalid input, switching documents or closing the tool invalidate old results.
 
 The checker measures Euclidean distances on the shared preview/STL triangles,
 including holes, concavities and 3D frames. Analytic cylinders in STEP can differ
@@ -362,12 +533,21 @@ potential overlap, intersection with an interior witness, and containment with
 positive surface margin. Expected constructed interfaces are annotated; their
 intersections remain visible and suspect. Any reported depth is a witness
 clearance lower bound, not exact penetration / minimum translation distance.
-Save the detailed report from the check window. Results aggregate the minimum
-surface distance per pair and observed class, with a selectable sample pose.
+Results give the minimum sampled surface distance for each pair and observed
+class. For meshing teeth this distance differs from [tangential backlash](#solve-working-backlash).
 
-This is **discrete sampling, not continuous collision certification**. Limits
-are 721 poses, 128 parts, 300,000 triangles and the selected time budget (default
-120 seconds). Unfinished or unsupported checks are explicitly incomplete. Rigid
+For a recognised, unresolved contact between a gear bore and its shaft on one
+standalone parallel pair, **ISO 286 fit** lets you compare H7/g6, H7/h6, H7/k6
+and H7/p6 at matching nominal diameters from 1 to 100 mm. For example, the
+[20/60 pinion](../examples/tools-01-base.config.json) has a 6 mm bore. H7/h6
+gives a theoretical diametral clearance of 0 to 20 µm. A zero surface distance
+still calls for a fit check. These temporary choices leave the model unchanged.
+Save **TXT** or **JSON** before closing to retain the fit details with the report.
+
+**Collisions between sampled poses can go undetected.** The default limits
+are 721 poses, 128 parts, 300,000 triangles and 120 seconds. Under **Check limits**
+you can adjust the counts up to 10,000 poses, 128 parts and 1,000,000 triangles.
+The maximum time is 3,600 seconds. Unfinished or unsupported checks are explicitly incomplete. Rigid
 closed triangle surfaces and the known prescribed flexspline material map are
 supported. The flexspline is rebuilt at each pose from its immutable reference
 coordinates with the same triangle connectivity; stale or missing references,
@@ -378,29 +558,44 @@ retain topology and use edge/point distances, with altitude below tolerance / 10
 
 ## Components and surface measurements
 
-Click a visible surface to select its component; Ctrl/Shift adds or removes
-parts. **Components / measure…** provides a multiple-selection list with source
-indices, readable names and visibility. Duplicate names remain distinct. Row
-tooltips retain the original source name and role. Expand **Component details ·
-nominal bounds in mm** for the selected parts' source names, roles, BOM codes
-and sampled bounds. The display names do not rename parts in exports or projects.
-**Isolate selected** reveals only those source positions, including explicitly
-selected supports or housing; **Restore filters** restores the previous view.
+Open **Tools → Components / measure…** on desktop. In **Components**, click a
+visible surface or select a part in the list. Click **+** to add another part
+or the check mark to remove it from the selection. You can also hold Ctrl or
+Shift while clicking in the preview. **Clear selection** removes the
+highlight. Source indices distinguish parts with identical names. Row tooltips
+show the original name and role. Expand **Component details** for source names,
+roles, BOM codes and sampled bounds. Display names do not rename parts in exports
+or projects. **Isolate** shows just the selected parts, including explicitly
+selected supports or housing. **Restore view** restores the previous filters.
 Selection and inspection do not change parameters or Undo history. Changing only
 RPM keeps component selections and isolation while clearing measurements tied to
 the previous operating revision. Geometry edits and document replacement clear
 obsolete selections and measurements.
 
-**Measure two surface points** shows A/B in the preview, world XYZ coordinates
-and straight point-to-point distance in mm. The first click pauses the displayed
-pose; results identify nominal, motion/inspection or exploded coordinates.
-Component dimensions are nominal sampled XYZ bounds. Measurements use shared
-preview/STL facets; six decimals are display precision, not an exact CAD diameter
-or a manufacturing tolerance. Animated flex/warp surface picking is explicitly
-unavailable: use **Use nominal pose** to inspect the nominal sampled geometry.
+Select the pinion in the [20/60 project](../examples/tools-01-base.config.json).
+Compare the sampled preview bounds with **Nominal dimensions**: the tip diameter
+is 44 mm, the pitch diameter 40 mm and the bore 6 mm. Facets can fall slightly
+inside a nominal diameter. With one part selected, choose **PDF sheets…** to
+enter [production data and inspection limits](component-sheets.md), or open
+**Gear metrology…** for a supported gear.
 
-The component window offers **STEP**, **STL**, **DXF / SVG** and **Selected
-package** for the chosen source indices only. Supports, housing and hardware are
+In **Measure**, choose which references to use:
+
+- **Surfaces:** pick two visible points. The first pick pauses motion; you can
+  rotate and zoom before the second. Read the straight-line distance from A to B
+  in mm. **XYZ coordinates** shows the world coordinates and their differences.
+  **Measurement details** identifies the nominal, motion, inspection or exploded pose.
+  Measurements use preview/STL facets. Six decimals indicate display precision;
+  they cannot establish an exact CAD diameter or manufacturing tolerance.
+  For animated flexible or warped parts, choose **Use nominal pose** first.
+- **Axes and bores:** on a standalone parallel pair, choose two recognised
+  shaft axes or circular bore centres in the model or list. Use the assembled
+  view with section, explosion and tooth detail off. The references lie at
+  Z = 0. Choosing the two bore centres in the example gives **80 mm**.
+  Hidden shafts appear temporarily. **Reset points** starts a new measurement.
+
+The **Components** tab offers **STEP**, **STL**, **DXF / SVG** and **Package**
+for the chosen source indices only. Supports, housing and hardware are
 included only when selected. These files retain nominal assembly coordinates,
 source names/indices, selective BOM quantities and explicit subset metadata;
 view explosion, section and motion never become export geometry. Selected
@@ -411,11 +606,53 @@ chosen. Confirm the scope, source indices/names, format and destination before e
 
 ## Find geometric combinations
 
-**Find combinations…** searches the selected parallel, internal, planetary,
-cycloidal, strain wave, worm, bevel, hypoid or face-gear assembly. A single gear has no independent
-transmission ratio. Enter the target magnitude **|input speed / output speed|**,
-relative tolerance in percent, and either sign, same (+), or opposite (−)
-direction. The current I/O connection and each planetary stage remain fixed.
+**Find combinations…** searches the selected parallel, internal, conventional
+planetary, Wolfrom, cycloidal, strain wave, worm, bevel, hypoid or face-gear
+assembly. Both search modes require a single stage. Automatic tooth selection
+keeps that stage count. Both cycloidal disc configurations are available.
+Enter the desired **|input speed / output speed|** and any size limits. Quick
+search accepts a diameter limit for coaxial constructions and separate X and Y
+limits for other layouts. Results also show the Z dimension. Advanced search
+accepts limits on all three axes and the same diameter limit for coaxial
+designs. The diameter is measured about the assembly axis through the
+outermost generated point. Enter **∞** to leave an XYZ axis unrestricted.
+
+Use **Input and output** to choose the driving member, the output member and,
+where applicable, the fixed member. The search keeps these choices and the
+selected shaft connections fixed for every proposal.
+
+Quick search compares the current assembly with compatible alternatives from
+the family catalog, including bearings, bushings, replaceable pin sleeves and
+standard assembly hardware where available. It preserves the specified shaft
+and bore diameters. Each gear geometry keeps its best matching assembly under
+the selected ranking. At equal ratio error and envelope volume, a fitted
+component takes precedence over an unspecified interface. The proposal lists
+the actual fittings and quantities generated.
+
+**Advanced search…** carries over the signed ratio, size limits, tooth
+choices, I/O and compact-search setting. A ratio such as **−1:4**
+becomes **0.25** with opposite rotation. With automatic variants, the selected
+proposal supplies the initial variant and fittings. Before a proposal exists,
+Advanced starts from a matching variant and the model’s compatible options.
+Choose one assembly in **Construction** to hold its components fixed during
+the search. Revisiting Easy preserves Advanced-only budgets, Z limits and
+custom grids. The project changes when you apply a proposal.
+
+In **Quick search**, **Vary dimensions for a smaller envelope** is on by
+default. Alongside tooth or roller counts, the search tries smaller modules
+and face widths. On a cycloidal drive it samples the roller pitch radius
+together with the eccentricity, ring roller size and the output pin circle.
+A diameter limit guides these samples. The proposals can change the disc
+thickness and the output pin size or count, while respecting the selected
+roller construction, shaft diameters, eccentric seat and specified clearances.
+Depending on the construction it also samples neighbouring
+planet counts, pressure and helix angles, profile shift and centre-distance
+increase. It measures the complete generated assembly, including
+supports, and lists the smallest XYZ envelope volumes found within the ratio
+tolerance and dimensional limits. Each proposal shows its changed dimensions
+and an independent preview. **Apply proposal** makes one undoable change.
+Clear the checkbox to search tooth or roller counts at the current dimensions
+for the chosen construction.
 
 The Search dock guides you through **Desired ratio**, **Parameters to explore**
 and **Compare results**. The ratio example and accepted interval update as you
@@ -438,17 +675,30 @@ and contact constraints, so a search with no matches can be diagnosed.
 
 **More dimensions** includes the current construction's module, width and any
 supported pressure angle, helix angle, balanced profile shift or centre-distance
-increase. These start locked; only explicitly varied fields are explored.
-The original generator validates every combination and preserves all locked
-parameters. Closing and reopening a desktop search in the same document and
+increase. Opening Advanced directly keeps these dimensions locked. Entering from Quick carries over its compact-search choice. **Vary size parameters**
+opens this section, enables the module, width or cycloidal layout dimensions
+for the selected construction, and selects **Smallest envelope**. You can
+adjust their ranges or choose **Keep current** for any field before searching.
+Quick and Advanced use the same search and ranking. For each stage the search
+indexes the ratios its allowed tooth counts can produce. It skips whole groups
+of dimensions when those stages cannot meet the requested ratio or direction.
+Planetary and Wolfrom searches also check whether the selected number of
+equally spaced planets can mesh at the required tooth phases.
+It alternates between compatible tooth sets and dimension samples, so a short
+search can reach several parts of a large grid. For compact searches it also
+tries coupled dimensions from the construction, using only values on the
+selected grids in Advanced. The generator checks each proposed assembly and
+its locked parameters. Closing and reopening a desktop search in the same document and
 construction retains request drafts, but never makes old results current.
 
 For each available tooth/roller count, planet count, module, width or cycloidal
 pitch radius, choose **Keep current** or **Vary**. Set **From**, **To** and **Step**
-with ordinary numeric fields; no grid syntax is required. Counts must be whole
-numbers. Initial count ranges are a local ±4 window, clipped to parameter limits
-(strain wave teeth use step 2); planet count and continuous dimensions initially
-stay fixed. The finite candidate count updates immediately. Invalid required
+with ordinary numeric fields. Counts must be whole numbers. The initial cycloidal
+ring roller range covers the supported counts from 6 to 60. The search tries
+those closest to the target ratio first, within the range you set. Other tooth
+counts start in a local ±4 window clipped to the parameter limits. Strain wave
+teeth use step 2. Planet count and continuous dimensions start locked.
+The finite candidate count updates immediately. Invalid required
 inputs show a field message and disable Search until corrected.
 
 For nonuniform lists or compound grids, choose **Custom values (advanced)** for
@@ -461,8 +711,11 @@ parameter accepts at most 1,000 distinct values.
 **Overall size limits** groups the XYZ limits; the active limits stay visible
 in the dock, including while settings are collapsed. **Advanced** contains time
 and candidate budgets and the full technical report. Default budgets are 50,000
-visited candidates and 30 seconds. Results distinguish a complete domain from
-a partial or cancelled search. For no matches, review ratio, ranges and size
+geometry trials and 30 seconds. The summary counts combinations excluded by
+ratio or planet spacing separately from geometry trials. All contribute to coverage. A complete
+search accounts for every combination in the selected finite domain. If a budget
+or cancellation stops the search early, the summary reports partial coverage.
+For no matches, review ratio, ranges and size
 limits; for partial coverage, also review the Advanced budgets before another
 search. No constraint is relaxed automatically. Generation and surface section
 construction are cooperative stop units.
@@ -499,14 +752,24 @@ locked baseline, budgets, coverage and retained proposals.
 
 ## Input and output connections
 
-Three-member mechanisms use full-width Input and Output selectors, followed by
-an explicit Fixed to frame member. Two-stage planetary reducers retain separate
-selectors for each stage. Wolfrom shows its fixed topology and nominal output;
-expand **Motion details** for all member speeds and the sign convention.
+Open **Motion → Drive · input and output**. For a gear pair, choose the
+driving member under **Input**. The other member becomes the output.
+**Reset arrangement** appears after you change the default connections.
 
-**Motion → Drive · input and output** selects which member is driven, which delivers motion, and which is fixed. Planetary, cycloidal and strain wave drives offer all six physical member combinations. The planetary two-stage variants have independent connections for each stage.
+For planetary, cycloidal and strain-wave drives, choose **Fixed member**
+first, then **Input**. The third member becomes the output. If you fix the
+current input, its former position as driver goes to the previously fixed
+member. All six arrangements are available with standard construction.
+A printed FDM cycloidal shaft always drives the eccentric. In older two-stage
+planetary projects each stage keeps its own selectors.
+[Mixed multistage](#mixed-multistage) uses fixed stage roles.
 
-Parallel shaft and internal gear drives offer forward/reverse operation. A worm
+For a differential, enter input B or the prescribed side-speed difference
+B−A at the top of **Motion**. The bar below the preview controls input A
+or carrier C. The classic differential uses B−A to set both side speeds.
+
+Wolfrom connections are fixed. Expand **Motion details** for individual
+member speeds and the sign convention. A worm
 drive always uses the worm as input and the wheel as output. Projects saved
 with wheel input open with worm input. Output-driven strain-wave operation is
 an ideal kinematic relation pending hardware-specific breakaway data. See
@@ -584,10 +847,9 @@ a standard cutter design; see [equations and limits](technical/bevel-pair.md).
 
 The verified local NSK catalog provides nominal open deep groove ball bearing dimensions and official source links. It does not automatically substitute sealed variants, other clearances or manufacturers. Linked dimensions are highlighted and locked in the interface.
 
-**Parallel-shaft stages:** use **Number of stages** and **Tooth type** in the model
-selector. Both controls remain independent: one, two or three stages support
-spur, helical and double-helical teeth. Changing stage count preserves tooth type.
-Existing spur projects keep their original construction identifiers.
+**Existing parallel-shaft trains** with two or three stages retain their
+original construction and identifiers. See [parallel trains](technical/parallel.md)
+for clearance and catalog limitations.
 Each stage has its own tooth counts, normal module, face width and helix angle
 when applicable. The mating wheel automatically has the opposite helix hand.
 Double helices offer **Joined** teeth or **Separated** halves with a positive
@@ -620,15 +882,53 @@ the installation format; see [updates and release notes](updates.md).
 
 ## Save, load and export
 
-**New**, **Open…**, **Save** and **Save As…** manage parameter JSON files in the existing `solidcraft-riduttori/1` format. Save updates the current file; an untitled project asks for a path. New, Open and window close offer **Save / Discard / Cancel** when edits are unsaved. Cancelled or failed operations preserve the active project. Recent files include missing paths, which report a load error without replacing the project.
+On desktop, click the house between **RatioLab** and **File** to see all open
+projects. The active project appears first with a larger thumbnail. Folder
+names distinguish files with the same name; numbers distinguish untitled
+projects. A dot marks unsaved edits. Select a row to resume editing that
+project, or press **Esc** to return to the current one. Each project keeps
+its own drafts, undo history, selected stage, camera and motion phase.
+
+**New project**, **Open project…** and **Recent projects…** leave your other
+projects open. Selecting a file that is already open returns to its in-memory
+edits without reloading it. Missing or invalid files leave your work intact.
+Home lists recent files separately and omits those already open.
+**Save** and **Save As…** apply only to the active project. New desktop
+projects default to `.rtlb`. Each file is a ZIP archive with a versioned
+`manifest.json` (`ratiolab-project/1`), `project.json` and a model thumbnail
+(`preview.png`) for Home. The preview is optional when opening a project.
+The project includes stage order, angles, parameters, quality settings and
+component sheets. Undo history and recovery drafts stay separate.
+
+**Open…** also accepts existing `solidcraft-riduttori/1` and
+`ratiolab-stage-chain/1` JSON files. **Save** keeps their original format.
+Use **Save As…** with an `.rtlb` name to convert one, or type `.json` to
+exchange a configuration with other software. If you omit the extension,
+RatioLab adds `.rtlb`. You cannot overwrite another open project's file.
+
+Use **×** on a Home row to close that project, or **File → Close project**
+to close the active one. Closing the last project exits RatioLab. Closing the
+window or restarting for an update checks all projects with unsaved edits.
+Choose **Save**, **Discard** or **Cancel** for each. Cancelling leaves all
+projects open, retains earlier saves and cancels pending discards.
 
 **Undo / Redo** restore parameters, family, variant and assembly options. Consecutive edits to one field are grouped for 0.7 seconds; switching fields, saving or traversing history starts a new group. Reset defaults is undoable. Animation and view controls do not add history. Numeric text keeps its full float precision through focus changes; incomplete text remains an unsaved edit and cannot be saved as a normal configuration.
 
-A separate recovery record stores unsaved edits, including incomplete numeric text, in the per-user application data directory under `projects/recovery/`. On the next launch, choose **Restore**, **Discard recovery** or **Keep for later**. Corrupt records are reported and kept until explicitly discarded. Save and deliberate discard clear the current session's recovery; forced process/window destruction leaves it available. Recovery contains the current draft and clean checkpoint, while the in-memory undo history is limited to 200 changes. The project line reports filesystem failures affecting recovery. Recent paths live in `projects/recent-projects.json` beside that directory. Each session captures its own paths and uses a distinct recovery filename.
+Each project has its own recovery record for unsaved edits, including incomplete
+numeric text, under `projects/recovery/` in the per-user application data
+directory. On the next launch, choose **Restore**, **Discard recovery** or
+**Keep for later** for each record. Each restored draft opens separately;
+if its file is already open, the draft becomes an untitled copy. Corrupt records
+are reported and kept until explicitly discarded. Saving or deliberately
+discarding clears that project's recovery; forced termination leaves it
+available. Recovery contains the current draft and clean checkpoint, while
+the in-memory undo history is limited to 200 changes. The project line reports
+filesystem failures affecting recovery. Recent paths are shared in
+`projects/recent-projects.json`.
 
 Default keyboard shortcuts: Ctrl+N (New), Ctrl+O (Open), Ctrl+S (Save),
 Ctrl+Shift+S (Save As), Ctrl+Z (Undo), Ctrl+Shift+Z or Ctrl+Y (Redo), Ctrl+W
-(Close), and Ctrl+E (Export). Desktop assignments can be changed in
+(Close project), and Ctrl+E (Export). Desktop assignments can be changed in
 [Settings → Controls](keyboard-shortcuts.md); the browser retains its existing
 bindings. File actions and close wait for an active export or CAD operation.
 
@@ -655,6 +955,14 @@ The destination folder is remembered. Available formats are:
 - **Complete package:** one `.package/` folder containing standalone assembly/component STEP, SVG/DXF profiles, STL files, parameter JSON, CAD script and required assets, preview PNG, BOM and calculation reports. `manifest.json` lists checksums for every exported file.
 - **BOM and calculations:** TXT, CSV and JSON component lists plus `.calculations.txt` and `.calculations.json` reports.
 
+For assembly references, select **Engrave phase markers** in **STEP for CAD**
+and choose **Dimples**, **Lines** or **Dimples and lines**. Each export dialog
+starts at **None**. The selected marks become shallow, flat-bottomed recesses
+on eligible end faces. The assembly and individual STEP files show the same
+marks in the nominal assembly pose. Use that pose as your reference when
+orienting the physical parts. On a wheel with both marks, the dot distinguishes
+the two orientations 180° apart that share the same line.
+
 After an export succeeds, a persistent confirmation shows its output name and
 destination. **Open folder** opens that export's destination, even if you later
 choose a different folder for future exports. **Dismiss** closes the confirmation.
@@ -669,20 +977,53 @@ SVG uses physical `mm` dimensions and a one-to-one coordinate scale. DXF declare
 
 STEP, profile and complete-package folders are published only after every file succeeds. Existing exports are preserved; failed operations clean their temporary output. The complete package waits for a finished PNG before publication. Its preview shows the chosen export scope in nominal coordinates with the current camera, including hidden exported components; the displayed view and selection are restored even if capture fails. STL assembly/component exports also preserve existing results and remove newly created files if publication fails. An interrupted process can leave a hidden staging directory or reservation file; these do not represent a completed export.
 
-Open **Tools → Bill of materials** to inspect the additional components of the
-current construction. The table lists quantities, nominal sizes and catalog
-references where the model specifies them. Select a row to highlight its
-components in 3D, or click a component in the preview to select its row.
-The model stays assembled. Selected parts appear opaque even inside the
-assembly, and surrounding parts are shown nearly transparent.
-An interface to complete in CAD highlights the relevant model body and leaves
-the quantity open.
+### Bill of materials
 
-The BOM window has its own view and selection. Use **Full report** for the full
-component inventory, machining and remaining requirements. Standalone BOM
-and calculation exports describe the complete source model. Selected geometry
-exports include a selective BOM and the source calculations. Text reports
-support search, previous/next matches and **Copy all**.
+Open **Tools → Bill of materials → Current model** to check which additional
+parts the construction calls for. The table distinguishes parts to buy or
+make, parts still to select and interfaces to complete in CAD. Look here for
+quantities, nominal sizes and catalog references for bearings, bushings or
+fasteners where specified. A CAD interface can identify a location and diameter
+while leaving the quantity open. Use **Full report** for the complete component
+inventory, machining and remaining requirements.
+
+The window has its own 3D view and selection. Select a row to highlight its
+parts, or click a part to find its row. **Highlight** makes surrounding parts
+nearly transparent; **Isolate** hides them. For a group, choose **Single part**
+to step through the individual pieces or **All parts** to see them together.
+Each check mark covers a whole lot. Marks stay with the open document while the
+list matches and are omitted from project files and Undo history.
+
+In the [20/60 project](../examples/tools-01-base.config.json), select the
+support for the wheel’s 8 mm shaft. **Configure support** opens the selector
+under **Assembly** when a compatible choice is available. Choosing a catalog
+support can set both shafts to the same diameter. The **Cycloidal example**
+has its own list, preview and check marks, separate from your model.
+
+In **Full report**, use **Previous** and **Next** to step through search
+matches, or **Copy all** to copy the report. **Save TXT** in the BOM window
+writes the bill of materials. Standalone BOM and calculation exports describe
+the complete source model. Selected geometry exports include a selective BOM
+and the original model’s calculations.
+
+### Calculation report and model notes
+
+On desktop, **Tools → Calculation report** opens **Summary**. Check the signed
+ratio, centre distance, working backlash and usable contact ratio where available.
+**Motion and torque** shows the operating assumptions and calculated speeds.
+**Toothing** gives profile and inspection dimensions. For the equations behind
+the results, see [nominal calculations](technical/calculations.md).
+
+**Tools → Model notes** opens **Assumptions and limits** in the same reader.
+Review geometry warnings, mounting requirements and the limits of the
+calculation. Links to the relevant checks and bill of materials depend on
+the design. Press **Ctrl+F** to search across chapters, including collapsed
+topics and the original text. **Enter** and **Shift+Enter** move between matches.
+
+The reader’s first four chapters follow the interface language. **Full text**
+shows the original calculation report in English. From any chapter, **Copy all**
+and **Save TXT** give you that entire English report, including the assumptions
+and limitations, even when you opened the reader through **Model notes**.
 
 ## Create in Autodesk Fusion
 
@@ -699,6 +1040,14 @@ Under **CAD integrations**, **Connect SolidCraft** connects to the authenticated
 
 Each send creates a separate group; changing the generator does not update existing CAD bodies. Regenerate and remove the old group when replacing a design. Straight parts use native sketches and extrusions where possible. Twisted and other shared surfaces use faceted STEP BRep solids with explicit hole walls. CAD uses the same sampled coordinates as the preview rather than an interpolated smooth loft.
 
+**Create parametric model** in the SolidCraft setup panel adds an editable set of dimensions. Open **Change Parameters** in SolidCraft and edit the starred inputs, such as `SpurModule1`, `HelicalModule1`, or `CycloidalDiscThickness1`. Numbering continues from parameters already in that CAD document.
+
+- Native equations rebuild supported tangent-join external cylindrical gears and their round shafts and hubs directly in SolidCraft. Their assembly placements are set on import. After changing a gear, check the mesh with its mating part.
+- The native ZA worm pair uses Coil and the RatioLab axial profile for the worm. The wheel lofts one nominal tooth sector and joins its copies in a circular pattern. Worm length rebuilds in SolidCraft. For the other dimensions, edit the starred parameters and use **Regenerate parametric model** in RatioLab to update both bodies. Import a new native ZA pair when changing hand or starts, or when adding or removing an optional bore or journal.
+- Linked models use RatioLab's original generator. Edit the dimensions in SolidCraft, select the linked model if the document contains several, then use **Regenerate parametric model** in RatioLab's SolidCraft setup panel. RatioLab validates the dimensions, recalculates the entire model including member placements, and updates its CAD geometry. The link and its source dimensions are saved in the SolidCraft document. Keep the managed asset in RatioLab's `solidcraft-parametric` data folder for future updates.
+
+Dense linked solids may use fewer axial sections to fit the SolidCraft B-rep reader. For explicit sections, the link records the maximum measured displacement at omitted sample points. Retained transverse profiles come directly from the RatioLab generator. For procedural sweeps, the link records any adjusted sweep interpolation tolerance. Very dense configurations can still exceed the SolidCraft reader's capacity. Check downstream references after edits that change a model's topology.
+
 A checkpoint spans modelling batches and STEP imports. Failed commands or imports request restoration of the prior document and history. Imports with warnings are rejected. If a connection is interrupted, check SolidCraft before retrying: a received operation may still be running.
 
 Compatible command scripts can also be replayed with:
@@ -711,18 +1060,19 @@ For a complete package, run this command from **inside the package directory**. 
 
 ## Theoretical gear metrology
 
-Selecting one compatible component in **Components** and choosing **Gear
-metrology…** carries that component into the query. Reopening from Tools also
-uses the current single selection when compatible. The result names its source
-component; opening a tool does not change the project or its export selection.
-The same cylindrical-profile query is available for compatible Wolfrom members.
+On desktop, open **Tools → Gear metrology…** or select one compatible gear
+in **Components** and choose **Gear metrology…**. The tool starts with that
+selection and highlights the member being measured. Check the named source
+component before recording a result. Compatible Wolfrom members also support
+this cylindrical-profile query.
 
-Open **Tools → Gear metrology…** to select a cylindrical gear component,
-enter a gauge diameter in mm and choose **Balls** or **Axial rollers**. Click
-**Calculate** to see the theoretical dimension over external gauges or between
-internal gauges, tooth-count parity, useful involute contact radius and root/tip
-margins. The default diameter targets a useful reference contact; choose your
-own diameter when needed. It is not a stock gauge size recommendation.
+Choose **Gauge balls** or **Rollers**, enter the diameter in mm and click
+**Calculate**. Read the theoretical dimension over gauges on external teeth
+or between gauges on internal teeth. Check tooth-count parity, contact radius
+and radial margins to the ends of the usable involute. The contact diagram
+is schematic. **Theoretical Ø** restores the calculated reference diameter,
+which follows the profile when it changes. A manually entered diameter stays
+fixed. Check that the actual gauge is available and can reach the teeth.
 
 This tool supports external/internal spur teeth. Balls make point contacts;
 axial rollers make line contacts with the same ideal transverse dimension.
@@ -732,16 +1082,32 @@ seat, or conservative gauge/jaw-clearance limits. Conservative root/tip-circle
 checks may exclude usable gauges. Axial instrument access, finite roller length,
 tolerances and elastic contact are not calculated.
 
-**Tooth span measurement** exposes the generated external-spur Wildhaber spans
-directly, including the recommended tooth count, selectable usable counts and
-their contact radii. The exported query report includes these same spans.
-Internal and helical flat-jaw spans remain unsupported; a missing usable span
-is not replaced by a guessed value. Desktop gauge diameter/type drafts survive
-closing and reopening against the same document geometry.
+For external spur gears choose **Wildhaber** and select the number of teeth
+to span. Check that the result shows the chosen count. If a background operation
+interrupted the calculation, click **Calculate** when it becomes available.
+The report lists the recommended count, usable counts and their contact radii. Internal and helical
+flat-jaw spans remain unsupported; a missing usable span is not replaced by a
+guessed value. Desktop gauge diameter and method drafts survive closing and
+reopening against the same document geometry.
 
-**Export selected report · TXT + JSON** saves the query and its source component,
-revision, parameters and actual involute geometry in a new folder under the
-export destination. Queries do not change project parameters or undo history.
+For the [20/60 pinion](../examples/tools-01-base.config.json), check **W3 = 15.250402 mm**
+and **W4 = 21.154665 mm**. Switch to **Rollers** and enter `3.4` mm for a
+dimension over rollers of **44.413967 mm**. These are theoretical values.
+Supply inspection limits from the drawing.
+
+**Add to sheet…** opens an editable draft for the selected component. Review
+the extra inspection row and choose **Apply to project** to update the sheet.
+**Export PDFs** also applies the sheet to the project before writing the files.
+The automatic rows stay in place. **Cancel** discards the draft. After a
+geometry change, review and transfer the dimensions again. Applying the new
+sheet archives the previous revision with its transferred dimensions. Save
+the project to retain the sheets. The [desktop PDF export](component-sheets.md#exported-files)
+creates `production.pdf`, `inspection.pdf` and `sheet-data.json` in one folder.
+
+**TXT + JSON** saves the query and its source component, revision, parameters
+and actual involute geometry in a new folder under the export destination.
+If a gauge cannot seat, you can save the diagnosis but cannot transfer a
+reading. Queries alone do not change project parameters or Undo history.
 Editing parameters, including incomplete input, clears the old result; calculate
 again after the model updates. Standard calculation reports and analysis exports
 also include the default theoretical gauge measurement, nominal/generated tooth
@@ -774,30 +1140,35 @@ Strain-wave deformation is prescribed, without an elastic or loaded-contact solu
 
 ## Solve working backlash
 
-For a **parallel external pair**, open **Tools → Solve working backlash…** and
+For a **standalone parallel external pair**, open **Tools → Solve working backlash…** and
 enter the desired **working transverse tangential backlash** in mm. This is the
 circumferential clearance at the working pitch circles; it differs from the
 configured reference tooth allowance and from normal or radial backlash. Spur,
 helical and double-helical pair variants are supported. Internal, planetary and
 individual-gear centre adjustment is unavailable.
 
-Click **Calculate & preview**. The tool solves the exact centre-distance relation,
-generates a candidate, checks its actual useful involute contact ratio and runs
-the existing discrete interference checker asynchronously. The report shows
-current/proposed centre distance, change, reproduced backlash, contact ratio,
-findings, sampled coverage and resource limits. Expand the interference settings
-to choose a finer angular step, more poses or more time. Coarse default sampling
-can miss collisions between poses; complete sampled coverage does not establish
-continuous clearance or strength. Same-member boundary contacts remain unresolved
-interfaces and appear separately from suspect intersections.
+On desktop, try `0.50` mm with the [20/60 project](../examples/tools-01-base.config.json).
+Choose **Calculate and compare**. The proposed centre distance changes from
+**80 mm** to **80.466750 mm** with the same tooth profiles. Compare the
+**Current** and **Proposed** columns for working backlash, centre distance and
+usable contact ratio. Check **Full report** for the sampled coverage, findings
+and resource limits.
 
-The small 3D view shows the proposal independently; the project's parameters,
+The tool solves the exact centre-distance relation, generates a candidate,
+checks its usable involute contact ratio and runs a discrete interference
+check in the background. Expand **Discrete interference settings** to choose
+a finer angular step, more poses or more time. The default 30° step gives
+37 poses for this example. Even a complete set of samples can miss collisions
+between poses and cannot establish strength. Same-member boundary contacts
+remain unresolved interfaces and appear separately from suspect intersections.
+
+Expand **3D preview** to inspect the proposal independently. The project's parameters,
 main view, inspection pose, motion and Undo history remain unchanged during a
-query. **Cancel / clear preview** stops cooperatively and clears the proposal.
+query. **Cancel / clear** requests a stop and clears the proposal.
 Unreachable targets or rejected geometry explain the reason; partial or suspect
 interference results cannot be applied.
 
-After reviewing a ready proposal, click **Apply centre distance** intentionally.
+After reviewing a ready proposal, choose **Apply to model**.
 It changes only the centre-distance parameter as one Undo step. Undo restores
 the previous parameters; Redo reapplies them. Parameter edits (including
 incomplete input), Undo/Redo, document replacement and closing the tool clear

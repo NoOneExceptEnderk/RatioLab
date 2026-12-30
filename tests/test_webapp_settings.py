@@ -74,12 +74,18 @@ class WebSettingsTests(unittest.TestCase):
         node=os.environ.get('RATIOLAB_TEST_NODE') or shutil.which('node') or shutil.which('nodejs')
         if not node:self.skipTest('Node.js is required for browser settings checks')
         config=themes.defaults();palettes=[]
+        def capture(mode):
+            colors,view=themes.palette(mode,config),themes.viewport(mode,config)
+            palettes.append(dict(mode=mode,config=deepcopy(config),colors=colors,viewport=view,
+                                 matrix=themes.finish_matrix(colors,view),ink=themes.accent_ink(colors['accent'],colors['selected']),
+                                 exported=themes.export_theme(mode,config)))
         for mode in ('dark','light'):
             for preset in themes.PRESETS:
                 config['active'][mode]=preset
+                capture(mode)
                 for group,role,value in (('colors','accent','#abcdef'),('colors','surface','#123456'),('viewport','grid','#445566')):
                     config=themes.change_color(config,mode,group,role,value)
-                palettes.append(dict(mode=mode,config=deepcopy(config),colors=themes.palette(mode,config),viewport=themes.viewport(mode,config),exported=themes.export_theme(mode,config)))
+                capture(mode)
         chords=[]
         for profile,bits,shift,control,alt,pan in itertools.product(mouse.PROFILES,range(8),[False,True],[False,True],[False,True],[False,True]):
             dom=(bits&1)|(4 if bits&2 else 0)|(2 if bits&4 else 0)

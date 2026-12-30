@@ -3,7 +3,7 @@
 import {initModelCatalog,selectionSummary} from './model-catalog.js';
 import {initChoiceMenus} from './choice-menu.js';
 import {EngineClient} from './engine-client.js';
-import {BrowserDocument, automaticText, clone, downloadBlob, numberValue, storage} from './document.js';
+import {BrowserDocument, CHAIN_FORMAT, decimalIdentity, dropStage, stageIncrement, stagePlacement, automaticText, clone, downloadBlob, isParallelMultistage, numberValue, storage} from './document.js';
 import {ModelViewer} from './viewer.js';
 import {buildBomPanel} from './bom-view.js';
 import {initTools} from './tools.js';
@@ -12,7 +12,7 @@ import {LANGUAGES, initLanguage} from './ui-language.js';
 import {readPreferences, savePreferences} from './preferences.js';
 import {SettingsPanel} from './settings.js';
 import {ShortcutController,shortcutLabel,MOUSE_SUMMARIES,COMMANDS as COMMAND_LABELS} from './controls.js';
-import {themePalette,viewPalette,hexColor} from './themes.js';
+import {themePalette,viewPalette,hexColor,finishMatrix,accentInk,lightView} from './themes.js';
 
 const defaultPageTitle = document.title;
 const $ = id => document.getElementById(id);
@@ -24,6 +24,9 @@ const shaftKeys = new Set(['bore','output_bore','wheel_bore','input_shaft','outp
 const outputKeys = new Set(['output_count','output_radius','output_pin','flange_radius','bolt_count','bolt_diameter']);
 const mainOrder = ['teeth','side_teeth','output_teeth','sun','planet','planets','sun2','planet2','output_ring','pinion','wheel','pins','radius','pin_radius','eccentric','module','width','spiral_angle','width2','layer_gap','disc_gap','helix','gap'];
 const doc = new BrowserDocument();
+// A file opened from disk can have the same name as a new document.
+let openedDocumentIdentity;
+const hasDefaultDocumentName = () => doc.name === 'Untitled design' && doc.identity !== openedDocumentIdentity;
 const preferences = readPreferences();
 let languageUI;
 let settingsUI,shortcuts,qualityCompletion=Promise.resolve(),resetRevision=null;
@@ -45,7 +48,76 @@ let analysisActive = false, cancellation = null;
 let rateCompletion = null, actionConfirmation = false;
 let sliderRateQueued = false, speedSliderActive = false;
 let speedSliderPreview = null, speedSliderKeyActive = false;
+let releasedSpeed = null;
 const toolControllers = new Map(), parameterGroupOpen = new Map();
+let entrance;
+const reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+function applyAnimations() {
+  const enabled = preferences.animations === 'on' ||
+    (preferences.animations === 'system' && !reducedMotion?.matches);
+  document.documentElement.dataset.animations = enabled ? 'on' : 'off';
+  if (!enabled) entrance?.finish();
+}
+reducedMotion?.addEventListener('change',applyAnimations);
+
+// Arm once, before the engine loads. The design event is sent only after
+// setDesign has drawn a real frame and the result cards have been populated.
+function prepareEntrance() {
+  if (!viewer.workspacePlane || recovery || !reducedMotion || document.documentElement.dataset.animations === 'off') return;
+  const stacked = matchMedia('(max-width: 600px)');
+  const root = document.documentElement, grid = $('workspace-grid'), wave = $('grid-wave');
+  const workspace = $('model-canvas').closest('.model-workspace');
+  const abort = new AbortController(), {signal} = abort;
+  let frame, start;
+  function finish() {
+    abort.abort();
+    cancelAnimationFrame(frame);
+    delete root.dataset.entrance;
+    workspace.classList.remove('keep-gutter');
+    grid.style.removeProperty('opacity');
+    entrance = null;
+  }
+  function advance(now) {
+    if (!viewer.wave || viewer.lost) return finish();
+    if (start == null) {
+      start = now;
+      // Clipping the sliding panels must not remove an existing scrollbar's
+      // space and shift the model sideways for the duration of the animation.
+      if (workspace.scrollHeight > workspace.clientHeight) workspace.classList.add('keep-gutter');
+      root.dataset.entrance = 'playing';
+    }
+    const elapsed = now-start;
+    if (elapsed >= 1060) return finish();
+    const t = Math.max(0,Math.min(1,(elapsed-235)/765));
+    if (t > 0) {
+      const {x,y,reach} = viewer.wave;
+      const edge = reach*1.3*(.56*(1-(1-t)**1.55)+.44*t), feather = reach*.257;
+      const inner = Math.max(0,1-feather/edge);
+      wave.setAttribute('gradientTransform',`translate(${x} ${y}) scale(${edge} ${edge*.82})`);
+      wave.children[0].setAttribute('offset',inner);
+      wave.children[1].setAttribute('offset',inner+.47*(1-inner));
+      grid.style.opacity = Math.min(1,edge/feather);
+    }
+    frame = requestAnimationFrame(advance);
+  }
+  entrance = {finish};
+  if (stacked.matches) {
+    // The form comes first on phones. Animate it immediately instead of
+    // hiding it until the offscreen model is ready.
+    root.dataset.entrance = 'compact';
+    const timer = setTimeout(finish, 580);
+    signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
+  } else {
+    root.dataset.entrance = 'waiting';
+    events.addEventListener('design',()=>{frame=requestAnimationFrame(advance);},{signal,once:true});
+  }
+  events.addEventListener('invalidate',finish,{signal});
+  stacked.addEventListener('change',finish,{signal});
+  for (const type of ['pointerdown','keydown','wheel']) {
+    document.addEventListener(type,finish,{capture:true,passive:true,signal});
+  }
+}
+
 let remainingParametersOpen = false;
 const recent = () => storage.recent();
 // Keep an offered recovery intact until the user explicitly restores/dismisses
@@ -90,6 +162,7 @@ function updateNoticeCounter() {
   stage.dataset.dismissed = String(openNotice !== 'error');
 }
 function setPreviewError(text = '') {
+  if (text) entrance?.finish();
   previewError = text;
   const notice = $('preview-error');
   notice.textContent = text;
@@ -100,6 +173,7 @@ function setPreviewError(text = '') {
   }
 }
 function stageMessage(title, detail, {retry = false, loading = false} = {}) {
+  if (!loading) entrance?.finish();
   const stage = $('stage-message');
   stageError = loading ? '' : `${title}\n${detail}`;
   stage.dataset.error = String(!loading);
@@ -109,8 +183,28 @@ function stageMessage(title, detail, {retry = false, loading = false} = {}) {
   if (!loading) status('');
   updateNoticeCounter();
 }
+function updateDocumentHeading() {
+  // The filename is user data, even when it matches a translation key.
+  const localize = languageUI?.translate ?? (source => source);
+  const untitled = hasDefaultDocumentName(), dirty = doc.dirty;
+  const name = untitled ? localize('Untitled') : doc.name;
+  const state = dirty ? 'unsaved changes' : untitled ? 'not saved' : 'saved';
+  $('document-name').textContent = name;
+  $('document-state').textContent = `${name} · ${localize(state)}`;
+  document.title = `${dirty ? '• ' : ''}${untitled ? localize(defaultPageTitle) : `${name} · RatioLab`}`;
+}
 function updateActions() {
   const valid = currentValid();
+  if(doc.stages){
+    $('stage-toggle').disabled=busy||generationRunning||schemaPending||ratePending||analysisActive;
+    if($('stage-manager').open)syncManager(valid && !analysisActive);
+    if(!valid){$('stage-handle').hidden=$('stage-live').hidden=true;$('stage-orbit').setAttribute('hidden','');}
+    else if(assembly)viewer.drawStageHandle?.(viewer.canvas.clientWidth,viewer.canvas.clientHeight);
+  }
+  if (viewer?.wheelGuide) {
+    if (!validToken || !isCurrent(validToken)) viewer.wheelGuide.close();
+    else viewer.wheelGuide.redraw();
+  }
   const documentReady = documentActionReady();
   for (const id of ['save-document','save-as-document','export-document']) $(id).disabled = !documentReady;
   for (const id of ['tool-bom','tool-report']) $(id).disabled = !valid || analysisActive;
@@ -120,7 +214,9 @@ function updateActions() {
     button.disabled = !valid || analysisActive || (button.id === 'export-component-sheets' ? count !== 1 : count === 0);
   }
   $('tool-notes').disabled = !design;
-  $('find-combinations').disabled = !valid || !design?.tool_capabilities?.search?.available;
+  const search = design?.tool_capabilities?.search;
+  $('find-combinations').disabled = !valid || !search?.available;
+  $('find-combinations').title = valid && !search?.available ? search?.reason ?? '' : '';
   for(const button of $('tools-menu-extension').querySelectorAll('[data-tool]')){
     const capability=design?.tool_capabilities?.[button.dataset.tool];
     button.title=valid?(capability?.reason??''):'Complete the model fields and wait for valid geometry.';
@@ -138,12 +234,9 @@ function updateActions() {
   $('undo-reset').hidden=resetRevision!==doc.revision||!doc.past.length;
   for (const button of document.querySelectorAll('[data-export-kind]')) button.disabled = !documentReady;
   $('cancel-generation').hidden = !generationRunning;
-  const title = doc.name === 'Untitled design' ? 'Untitled' : doc.name;
-  $('document-name').textContent = title;
-  $('document-state').textContent = `${title} · ${doc.dirty ? 'unsaved changes' : doc.name === 'Untitled design' ? 'not saved' : 'saved'}`;
+  updateDocumentHeading();
   syncMotionControl();
   updateNoticeCounter();
-  document.title = `${doc.dirty ? '• ' : ''}${doc.name === 'Untitled design' ? defaultPageTitle : `${doc.name} · RatioLab`}`;
 }
 function setPlaying(value) {
   if (value) closeToothDetail(false);
@@ -153,12 +246,23 @@ function setPlaying(value) {
   $('motion-play-label').textContent = playing ? 'Pause' : 'Play';
   $('playback-hint').textContent = playing ? 'Playing' : '';
   $('phase-range').dataset.playing = String(playing);
+  if (!playing) paintTrack($('phase-range'));
   syncPhaseStripes();
   lastTick = 0;
-  if (playing) { viewer.explosion = 0; syncDisplayControls(); viewer.render(); if (!animationFrame) animationFrame = requestAnimationFrame(tick); }
+  if (playing) {
+    if (!isMixed()) viewer.explosion = 0;
+    syncDisplayControls(); viewer.render();
+    if (!animationFrame) animationFrame = requestAnimationFrame(tick);
+  }
   else { cancelAnimationFrame(animationFrame); animationFrame = 0; }
 }
+function changeExplosion() {
+  if (!isMixed()) setPlaying(false);
+  viewer.explosion = Number($('explosion').value);
+  syncDisplayControls(); viewer.render();
+}
 function invalidate(message = 'Updating geometry…') {
+  clearFieldCorrection();
   // Python analyses are synchronous. Stop that worker BEFORE callers queue the
   // new schema/import/generation, so a source edit cannot wait behind old work.
   if (analysisActive) { analysisActive = false; sourceParameters = null; engine.cancel('The source changed during analysis.'); }
@@ -169,7 +273,7 @@ function invalidate(message = 'Updating geometry…') {
   scrubTarget = null; setPlaying(false); errors = {};
   setPreviewError();
   if (generationRunning) { generationRunning = false; engine.cancel('A parameter edit superseded the active generation.'); }
-  if (design?.family !== doc.family) {
+  if (design?.family !== (doc.stages?'stage_chain':doc.family)) {
     viewer?.clear(); design = null; phase = 0; renderInspection(); renderMetrics();
     $('model-meta').textContent = 'Nominal geometry · mm'; $('motion-summary').textContent = 'Waiting for valid geometry.';
   }
@@ -180,6 +284,7 @@ function invalidate(message = 'Updating geometry…') {
 
 function linkedFields() {
   const out = new Set(), v = doc.draft?.options ?? {}, mode = v.bearing_mode ?? 'manual', f = doc.family;
+  if (isMixed()) return out;
   if (mode !== 'manual') {
     if (['spur','helical','double','parallel','internal'].includes(f) || f === 'planetary' && mode === 'shaft') out.add('bore');
     if (f === 'parallel') out.add('output_bore');
@@ -196,9 +301,22 @@ function linkedDescription(key) {
   if (doc.family === 'cycloidal' && doc.draft.options.eccentric_design === 'fdm_bolted' && key === 'bore') return 'Linked to the printed shaft bearing seat.';
   return `Linked to bearing ${doc.draft.options.bearing} and its fit.`;
 }
-function isParallelMultistage(variant) { return /^(two|three)_stage(?:_(helical|double))?$/.test(variant); }
+const isMixed = () => doc.mixed;
+let mixedStage = 3, mixedIdentity = null;
+function mixedKind(n) {
+  return doc.draft.options['kind'+n] ?? schema.options.find(s=>s.key==='kind'+n)?.default;
+}
+function mixedBodyChoices(choices,kind) {
+  const allowed = kind === 'parallel' ? ['standard','hub','double_hub','webbed','perforated','spoked']
+    : ['standard','single_disc','cage','straight_arms','lobed','skeleton','split_cage'];
+  return choices.filter(c=>allowed.includes(c.value));
+}
+function modelValues() {
+  return doc.values(schema,linkedFields());
+}
 function classify(spec) {
   const key = spec.key;
+  if (key === 'construction_preset') return ['assembly','Construction'];
   if (spec.bushing_option) return ['assembly','Bearings & fits'];
   if (spec.shaft_connection_port) return ['assembly',schema.options.find(field => field.shaft_connection_port === spec.shaft_connection_port)?.label];
   if (spec.tooth_tip_group) return ['dimensions', spec.tooth_tip_group];
@@ -213,13 +331,14 @@ function classify(spec) {
   if (['bearing','bearing_mode','ring_roller_bearing','fit','seat_allowance','shaft_allowance','shoulder'].includes(key)) return ['assembly','Bearings & fits'];
   if (key.startsWith('eccentric_')) return ['assembly','Eccentric shaft construction'];
   if (assemblyKeys.has(key) || key.startsWith('print_')) return ['assembly', doc.family === 'cycloidal' ? 'Ring carrier & flanges' : 'Housing & flanges'];
-  if (spec.advanced) return ['dimensions','Advanced · profile & clearances'];
+  if (spec.advanced || key === 'center_extra') return ['dimensions','Advanced · profile & clearances'];
   if (shaftKeys.has(key)) return ['dimensions','Shafts & bores'];
   if (outputKeys.has(key)) return ['dimensions','Output connection'];
   return ['dimensions','Main geometry'];
 }
 function optionDisabled(spec, value) {
   const options = doc.draft.options;
+  if (doc.stages && /^(input|output)_shaft_profile$/.test(spec.key)) return value!=='standard';
   if (spec.shaft_connection_unavailable) return value !== 'standard';
   const ioDefault = schema.options.find(f => f.key === 'io_scheme')?.default;
   const alternative = ['planetary','cycloidal'].includes(doc.family) && (options.io_scheme !== ioDefault || doc.family === 'planetary' && ['two_stage','two_stage_double'].includes(options.variant) && options.io_scheme2 !== ioDefault);
@@ -229,12 +348,16 @@ function optionDisabled(spec, value) {
 }
 function changeOption(key, value) {
   const values = {[key]:value};
+  if (isMixed() && /^kind[1-4]$/.test(key) && mixedKind(key.at(-1)) !== value) values['body'+key.at(-1)] = 'standard';
   if (doc.family === 'parallel' && key === 'variant' && isParallelMultistage(value)) {
     values.bearing_mode = 'manual'; values.hardware_mode = 'none';
   }
   if (doc.family === 'double' && key === 'variant') values.double_style = value;
-  if (doc.family === 'parallel' && key === 'variant' && isParallelMultistage(value)) {
-    values.bearing_mode = 'manual'; values.hardware_mode = 'none';
+  if (doc.family === 'cycloidal' && key === 'eccentric_design' && value === 'fdm_bolted') {
+    // Match the desktop construction change in the same undo step.
+    values.bearing_mode = 'manual';
+    values.hardware_mode = 'none';
+    if (!doc.draft.options.io_scheme?.startsWith('eccentric_')) values.io_scheme = 'eccentric_output_ring';
   }
   if (doc.family === 'harmonic') {
     if (key === 'harmonic_output') values.io_scheme = value === 'circular' ? 'wave_circular_flex' : 'wave_flex_circular';
@@ -420,7 +543,7 @@ function closeToothDetail(animate=true) {
   $('tooth-detail-controls').hidden = true;
 }
 function focusTooth(target) {
-  if (!design || design.family !== doc.family || $('pick-mode').value === 'measure') return;
+  if (!design || !doc.stages && design.family !== doc.family || $('pick-mode').value === 'measure') return;
   const key = target.member ?? target.name;
   if (toothFocus?.identity === doc.identity && toothFocus.key === key) return;
   toothFocus = {...target,key,identity:doc.identity,family:doc.family,reset:true};
@@ -437,7 +560,7 @@ async function refreshToothDetail() {
   const visible = source.parts.filter(part=>viewer.isVisible(part)).map(part=>part.index);
   setPlaying(false);
   try {
-    const detail = await engine.request('tooth_view',{design_id:source.design_id,visible_indices:visible,...(focus.field ? {field:focus.field} : {index})});
+    const detail = await engine.request('tooth_view',{design_id:source.design_id,visible_indices:visible,...(focus.field ? {field:focus.field,stage:doc.active} : {index})});
     if (serial !== toothRequest || toothFocus !== focus || !isCurrent(token) || source !== design) return;
     viewer.showToothDetail(detail,focus.reset);
     focus.reset = false;
@@ -449,11 +572,27 @@ async function refreshToothDetail() {
     if (error.name !== 'AbortError') status(error.message,'warning');
   }
 }
+function stepLabel(delta,message) {
+  return delta < 0 ? `Decrease ${message}` : `Increase ${message}`;
+}
 function makeField(spec, {top = false} = {}) {
   const key = spec.key, linked = linkedFields().has(key), row = node('div',null,'field'); row.dataset.field = key;
   const heading = node('div',null,'field-top'); const labelText = top ? (spec.option_key ? spec.label : key === 'variant' ? ['internal','bevel','rack','face'].includes(doc.family) ? 'Tooth type' : 'Construction' : key === 'configuration' ? 'Configuration' : labels[key] ?? displayKey(key)) : spec.label ?? labels[key] ?? displayKey(key);
   const unitMatch = labelText.match(/\[([^\]]+)\]/), caption = ({pinion:'Pinion teeth',wheel:'Wheel teeth',module:'Module',width:'Face width'}[key]) ?? labelText.replace(/\s*\[[^\]]+\]/,'').split(' (')[0];
-  const label = node('label',caption+(unitMatch ? ' · '+unitMatch[1] : '')); label.htmlFor = `parameter-${key}`; heading.append(label); row.append(heading);
+  const suffix = unitMatch ? ' · '+unitMatch[1] : '';
+  const label = node('label',caption+suffix); label.htmlFor = `parameter-${key}`; heading.append(label); row.append(heading);
+  if (key === 'input_b_rpm' || key === 'output_difference_rpm') {
+    row.classList.add('io-speed');
+    label.textContent = key === 'input_b_rpm' ? 'Input B · rpm' : 'B−A · rpm';
+    label.title = labelText;
+  }
+  if (spec.tooth_tip_group) {
+    // The ribbon already identifies the member. Keep its full name on the
+    // accessible input, step controls and tooltip, as in the desktop editor.
+    const short = key.endsWith('semitopping_angle_deg') ? 'Semitopping angle'
+      : key.endsWith('semitopping_mm') ? 'Semitopping height' : 'Topping removal';
+    label.replaceChildren(node('span',caption+suffix,'full-tip'),node('span',short+suffix,'short-tip'));
+  }
   let input;
   if (spec.type === 'choice') {
     input = node('select');
@@ -470,10 +609,11 @@ function makeField(spec, {top = false} = {}) {
     input.addEventListener('change',() => changeOption(key,input.checked));
   } else {
     input = node('input'); input.type = 'text'; input.inputMode = spec.type === 'integer' ? 'numeric' : 'decimal'; input.autocomplete = 'off'; input.spellcheck = false;
-    input.value = linked && validToken && isCurrent(validToken) && Object.hasOwn(design.values,key) ? automaticText(design.values[key]) : doc.entries[key]?.text ?? ''; input.readOnly = linked;
+    const local=design?.analysis.stage_parameters?.[doc.active]?.values ?? design?.values;
+    input.value = linked && validToken && isCurrent(validToken) && Object.hasOwn(local,key) ? automaticText(local[key]) : doc.entries[key]?.text ?? ''; input.readOnly = linked;
     input.setAttribute('aria-invalid',String(!!errors[key]));
     input.title = `${caption}${spec.minimum != null ? ' · minimum '+spec.minimum : ''}${spec.maximum != null ? ', maximum '+spec.maximum : ''}`;
-    input.addEventListener('input',() => { doc.editNumber(key,input.value); applyFieldErrors(); });
+    input.addEventListener('input',() => { editModelNumber(key,input.value); applyFieldErrors(); });
     const step = spec.tooth_tip_group ? toothStepControl(spec,caption) : null;
     if (step && !linked) input.addEventListener('focus',()=>{
       if (!restoringFieldFocus) focusTooth({field:key,member:spec.tooth_tip_member});
@@ -481,12 +621,14 @@ function makeField(spec, {top = false} = {}) {
     if (!linked) input.addEventListener('blur',() => {if (!restoringFieldFocus) commitEmptyField(spec,input);});
     const stepBy=delta=>{
       if (input.disabled || input.readOnly || busy || schemaPending) return;
-      const parsed = numberValue(doc.entries[key],spec);
+      const parsed = numberValue(key==='input_rpm'?doc.rpmEntry:doc.entries[key],spec);
       if (parsed.error || parsed.omitted) { input.focus(); return; }
       const value = Math.max(spec.minimum ?? -Infinity,Math.min(spec.maximum ?? Infinity,parsed.value+delta*(step?.increment() ?? spec.step ?? 1)));
       doc.checkpoint(`${doc.family}:${key}:step`);
-      doc.entries[key] = {text:step ? String(value) : automaticText(value),exact:value,typed:false};
+      if(doc.stages)doc.state.pending=true;
+      doc.setNumberEntry(key,{text:step ? String(value) : automaticText(value),exact:value,typed:false});
       doc.changed();
+      rememberManualField(key);
     };
     input.addEventListener('keydown',event => {
       if (step && ['ArrowUp','ArrowDown'].includes(event.key)) {
@@ -499,7 +641,7 @@ function makeField(spec, {top = false} = {}) {
     const wrap = node('div',null,'field-input'), spin = node('div',null,'numeric-control'); spin.append(input);
     if (!linked) for (const delta of [1,-1]) {
       const button = node('button',delta < 0 ? '−' : '+'); button.type = 'button';
-      button.setAttribute('aria-label',`${delta < 0 ? 'Decrease' : 'Increase'} ${caption}`); button.disabled = busy || schemaPending;
+      button.setAttribute('aria-label',stepLabel(delta,caption)); button.disabled = busy || schemaPending;
       button.addEventListener('click',() => stepBy(delta)); spin.append(button);
     }
     wrap.append(spin); row.append(wrap);
@@ -516,7 +658,11 @@ function makeField(spec, {top = false} = {}) {
   if (spec.help) bindParameterHelp(row,spec,input);
   if (spec.type === 'choice') row.append(input);
   if (spec.type === 'boolean') heading.append(input);
-  const feedback = node('div',errors[key] ?? '','field-error'); feedback.id = `error-${key}`; feedback.hidden = !errors[key]; row.append(feedback); input.setAttribute('aria-describedby',feedback.id);
+  const feedbackRow = node('div',null,'field-error'), feedback = node('span');
+  const correction = node('button','Fix','field-limit-action'); correction.type = 'button';
+  feedback.id = `error-${key}`; feedbackRow.append(feedback,correction); row.append(feedbackRow);
+  input.setAttribute('aria-describedby',feedback.id);
+  correction.setAttribute('aria-describedby',feedback.id);
   if (key.startsWith('hardware_') && key !== 'hardware_mode' && doc.draft.options.hardware_mode === 'none') input.disabled = true;
   if (['bearing','fit','shoulder','seat_allowance','shaft_allowance'].includes(key) && doc.draft.options.bearing_mode === 'manual') input.disabled = true;
   if (key === 'double_style' && !['double','two_stage_double','three_stage_double','double_helical'].includes(doc.draft.options.variant) && doc.family !== 'double') { input.disabled = true; input.title = 'Select a double helical construction to use this option.'; }
@@ -528,20 +674,231 @@ function makeField(spec, {top = false} = {}) {
     input.title = spec.unavailable_reason;
   }
   if (busy || schemaPending) input.disabled = true;
-  fields.set(key,{spec,input,feedback,row}); return row;
+  const field = {spec,input,feedback,correction,row};
+  fields.set(key,field); renderFieldFeedback(key,field); return row;
+}
+function mixedButton(text,title,action) {
+  const button = node('button',text);
+  button.type = 'button'; button.title = title; button.setAttribute('aria-label',title);
+  button.disabled = busy || schemaPending;
+  button.addEventListener('click',()=>{ if (isMixed() && !busy && !schemaPending) action(); });
+  return button;
+}
+function setMixedNumber(key,value) {
+  if (!isMixed() || busy || schemaPending || numberValue(doc.entries[key],{}).value === value) return;
+  doc.barrier(); editModelNumber(key,String(value)); doc.barrier();
+}
+function showWheelGuide(stage,n,distance) {
+  if (!(distance>0) || !Number.isFinite(stage.z_mm) || stage.kind!=='parallel') return;
+  const handle = $('mixed-handle'), guide = $('mixed-guide'), hint = handle.querySelector('span');
+  const orbit = $('mixed-orbit'), preview = $('mixed-preview'), radius = $('mixed-radius');
+  const bindings = new AbortController(), {signal} = bindings;
+  const key = 'angle'+n, angle = numberValue(doc.entries[key],{}).value;
+  const pitchRadius = numberValue(doc.entries['wheel'+n],{}).value*numberValue(doc.entries['module'+n],{}).value/2;
+  const origin = [...stage.origin_xy,stage.z_mm];
+  const field = fields.get(key).input, original = field.value;
+  let drag = null;
+  function cancel() {
+    const pointer = drag?.id;
+    drag = null;
+    if (pointer != null) {
+      field.value = original;
+      if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer);
+    }
+  }
+  function close() {
+    cancel(); bindings.abort(); viewer.wheelGuide = null;
+    guide.setAttribute('hidden',''); handle.hidden = true;
+  }
+  function draw(width,height) {
+    if (!currentValid() || viewer.lost || viewer.section || viewer.explosion || viewer.hidden.size ||
+        viewer.toothDetail || $('pick-mode').value==='measure') {
+      cancel(); guide.setAttribute('hidden',''); handle.hidden = true; return;
+    }
+    const project = point=>viewer.projectPoint(point,width,height);
+    const [x,y] = project(origin);
+    const theta = (drag?.angle ?? angle)*Math.PI/180;
+    const [wx,wy] = project([origin[0]+distance*Math.cos(theta),origin[1]+distance*Math.sin(theta),stage.z_mm]);
+    const edge = Math.abs(Math.cos(viewer.pitch))<.22;
+    handle.hidden = !drag && (wx<0 || wx>width || wy<0 || wy>height);
+    handle.style.left = `${wx}px`; handle.style.top = `${wy}px`;
+    handle.title = edge ? 'Open top view (+Z) to drag' : 'Drag around the pinion · Arrow keys adjust the angle';
+    const show = !edge && !handle.hidden && (drag || handle.matches(':hover,:focus-visible'));
+    hint.hidden = !drag;
+    if (drag) hint.textContent = `${drag.angle}° · Esc to cancel`;
+    guide.toggleAttribute('hidden',!show);
+    if (!show) return;
+    // Both circles are in the stage plane, projected through the same
+    // orthographic basis as the mesh. Only the handle receives pointer input.
+    const [ux,uy] = project([origin[0]+1,origin[1],origin[2]]);
+    const [vx,vy] = project([origin[0],origin[1]+1,origin[2]]);
+    const matrix = (cx,cy)=>`matrix(${ux-x} ${uy-y} ${vx-x} ${vy-y} ${cx} ${cy})`;
+    orbit.setAttribute('transform',matrix(x,y)); orbit.setAttribute('r',distance);
+    radius.setAttribute('d',`M${x} ${y}L${wx} ${wy}`);
+    preview.setAttribute('transform',matrix(wx,wy)); preview.setAttribute('r',pitchRadius);
+    preview.toggleAttribute('hidden',!drag);
+  }
+  function redraw() {
+    const rect = viewer.canvas.getBoundingClientRect();
+    draw(rect.width,rect.height);
+  }
+  function move(event) {
+    if (!drag || drag.id!==event.pointerId) return;
+    const rect = viewer.canvas.getBoundingClientRect();
+    const point = [event.clientX-rect.left-drag.dx,event.clientY-rect.top-drag.dy];
+    const next = viewer.wheelAngle(origin,point,rect.width,rect.height,distance);
+    if (next == null || (!drag.moved && Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<2)) return;
+    drag.moved = true; drag.angle = Number(next.toFixed(1))%360;
+    field.value = String(drag.angle); redraw();
+    return drag?.angle;
+  }
+  handle.addEventListener('pointerdown',event=>{
+    if (event.button!==0 || drag || !currentValid() || Math.abs(Math.cos(viewer.pitch))<.22) return;
+    event.preventDefault();
+    const rect = viewer.canvas.getBoundingClientRect();
+    const x = event.clientX, y = event.clientY;
+    drag = {id:event.pointerId,angle,x,y,dx:x-rect.left-parseFloat(handle.style.left),dy:y-rect.top-parseFloat(handle.style.top)};
+    handle.setPointerCapture(event.pointerId); redraw();
+  },{signal});
+  handle.addEventListener('pointermove',move,{signal});
+  handle.addEventListener('pointerup',event=>{
+    if (!drag || event.pointerId!==drag.id) return;
+    const next = move(event);
+    cancel(); redraw();
+    if (next!=null && currentValid()) setMixedNumber(key,next);
+  },{signal});
+  for (const name of ['pointercancel','lostpointercapture']) handle.addEventListener(name,event=>{
+    if (drag?.id===event.pointerId) { cancel(); redraw(); }
+  },{signal});
+  for (const name of ['pointerenter','pointerleave','focus','blur']) handle.addEventListener(name,redraw,{signal});
+  document.addEventListener('keydown',event=>{
+    if (!drag || event.key!=='Escape') return;
+    event.preventDefault(); event.stopImmediatePropagation(); cancel(); redraw();
+  },{signal,capture:true});
+  handle.addEventListener('click',event=>{
+    if (!drag && (!event.detail || Math.abs(Math.cos(viewer.pitch))<.22)) selectView('top');
+  },{signal});
+  handle.addEventListener('keydown',event=>{
+    const delta = {ArrowUp:1,ArrowRight:1,ArrowDown:-1,ArrowLeft:-1}[event.key];
+    if (!delta || drag) return;
+    event.preventDefault(); event.stopPropagation();
+    setMixedNumber(key,(angle+delta*(event.shiftKey?15:1)+360)%360);
+  },{signal});
+  events.addEventListener('pickmode',redraw,{signal});
+  viewer.wheelGuide = {draw,close,redraw};
+  redraw();
+}
+function renderMixed(container) {
+  if (!schema.fields.some(f=>f.key==='stage_count')) return;
+  if (mixedIdentity !== doc.identity) { mixedIdentity = doc.identity; mixedStage = 3; }
+  const count = doc.stageCount, n = mixedStage = Math.min(mixedStage,count);
+  const results = currentValid() ? design.analysis?.kinematics?.stage_results : null;
+  const result = results?.[n-1], kind = mixedKind(n), parallel = kind === 'parallel';
+  const group = node('div',null,'field-group mixed-editor');
+  const header = node('div',null,'mixed-head');
+  const path = node('div',null,'mixed-path');
+  path.setAttribute('role','group'); path.setAttribute('aria-label','Stages in drive order · output RPM');
+  const speed = rpm => Number.isFinite(rpm) ? String(Number(rpm.toPrecision(6))) : '—';
+  header.append(node('span','Power path'),node('output',`${speed(results?.[0]?.input_rpm)} rpm in`));
+  for (const delta of [-1,1]) {
+    const add = delta > 0;
+    const button = mixedButton(add ? '+' : '−',add ? 'Add stage' : 'Remove last stage',()=>{
+      mixedStage = add ? count+1 : Math.min(n,count-1);
+      setMixedNumber('stage_count',count+delta);
+    });
+    button.id = add ? 'add-stage' : 'remove-last';
+    button.disabled ||= add ? count === 4 : count === 1;
+    header.append(button);
+  }
+  for (let i=1;i<=count;i++) {
+    const name = mixedKind(i)==='parallel' ? 'Parallel' : 'Planetary';
+    const rpm = speed(results?.[i-1]?.output_rpm);
+    const button = mixedButton(null,`Stage ${i} · ${name} · ${rpm} rpm`,()=>{
+      mixedStage = i; renderFields();
+      $('parameters').querySelector(`[data-stage="${i}"]`)?.focus({preventScroll:true});
+    });
+    button.dataset.stage = String(i);
+    if (Object.keys(errors).some(key=>key.endsWith(String(i)))) button.dataset.error = 'true';
+    button.setAttribute('aria-pressed',String(i===n));
+    button.append(node('span','0'+i),node('span',name),node('output',rpm));
+    path.append(button);
+  }
+  group.append(header,path); container.append(group);
+  const specs = new Map([...schema.fields,...schema.options].map(s=>[s.key,s]));
+  const field = (key,label) => {
+    const spec = specs.get(key);
+    if (!spec) return null;
+    const entry = {...spec,label};
+    if (key==='body'+n) entry.choices = mixedBodyChoices(spec.choices,kind);
+    return makeField(entry);
+  };
+  const pair = (...rows) => {
+    const wrapper = node('div',null,'parameter-pair');
+    wrapper.append(...rows.filter(Boolean)); group.append(wrapper);
+  };
+  if (tab === 'assembly') {
+    group.append(field('body'+n,`Stage ${n} · ${parallel?'Wheel':'Carrier'}`));
+    if (n>1) group.append(field('link'+n,'Incoming connection'));
+    return;
+  }
+  group.append(field('kind'+n,`Stage ${n} · Type`));
+  if (parallel) pair(field('pinion'+n,'Pinion teeth'),field('wheel'+n,'Wheel teeth'));
+  else pair(field('sun'+n,'Sun teeth'),field('planet'+n,'Planet teeth'));
+  pair(field('module'+n,'Module [mm]'),parallel ? field('angle'+n,'Angle [°]') : field('planets'+n,'Planets'));
+  if (parallel) {
+    const controls = node('div',null,'mixed-directions');
+    const top = mixedButton('+Z','Top view (+Z)',()=>selectView('top'));
+    controls.append(top);
+    for (const [i,arrow] of ['→','↑','←','↓'].entries()) {
+      const degrees = 90*i;
+      const button = mixedButton(`${arrow} ${degrees}°`,`${['Right','Up','Left','Down'][i]} (${degrees}°)`,()=>setMixedNumber('angle'+n,degrees));
+      button.dataset.position = String(degrees);
+      button.setAttribute('aria-pressed',String(numberValue(doc.entries['angle'+n],{}).value%360===degrees));
+      controls.append(button);
+    }
+    const distance = node('div',null,'derived-row');
+    const d = result && Math.hypot(...result.output_xy.map((x,i)=>x-result.origin_xy[i]));
+    distance.append(node('span','Center distance'),node('output',Number.isFinite(d) ? `${automaticText(d)} mm` : '—'));
+    group.append(controls,distance);
+    if (result && viewer && !viewer.lost) showWheelGuide(result,n,d);
+  }
+  if (n>1) group.append(field('spacing'+n,'Stage spacing [mm]'));
+  group.append(node('div','All stages','mixed-shared'));
+  pair(field('width','Face width [mm]'),field('bore','Bore [mm]'));
 }
 function renderFields() {
   if (!schema || !doc.draft) return;
+  viewer?.wheelGuide?.close();
+  if (!isMixed()) mixedIdentity = null;
   closeParameterHelp();
   const container = $('parameters'), top = $('variant-fields'), scroll = container.scrollTop, focused = document.activeElement?.dataset.key;
-  const motionDetails = $('motion-preview-options');
+  const motionDetails = $('motion-preview-options'), motionSummary = $('motion-summary');
   const selection = document.activeElement?.selectionStart, selectionEnd = document.activeElement?.selectionEnd;
-  fields = new Map(); container.classList.remove('direct-motion-panel');
+  fields = new Map();
   restoringFieldFocus = true;
   try { container.replaceChildren(); top.replaceChildren(); } finally { restoringFieldFocus = false; }
   for (const spec of schema.parallel_selectors ?? schema.options.filter(f => f.key === 'variant')) top.append(makeField(spec,{top:true}));
   if (schema.parallel_selector_notice) top.append(node('div',schema.parallel_selector_notice,'linked-note'));
   const groups = new Map();
+  function disclosure(group,title,open) {
+    const section = node('details'), target = node('div',null,'field-group');
+    const groupKey = `${tab}:${group}`;
+    section.open = parameterGroupOpen.get(groupKey) ?? open;
+    section.addEventListener('toggle',() => parameterGroupOpen.set(groupKey,section.open));
+    section.append(node('summary',title),target);
+    return {section,target};
+  }
+  if (tab === 'motion' && doc.family === 'rack') {
+    const {section,target} = disclosure('Drive connections','Drive · input and output',true);
+    const rack = node('div',null,'drive-connections');
+    rack.classList.add('fixed-drive');
+    appendMember(rack,'input','Input','Pinion');
+    appendMember(rack,'output','Output','Rack');
+    appendMember(rack,'travel','Remaining travel',currentValid() ? remainingRackTravel(rackPosition()) : '—').id = 'rack-remaining';
+    target.append(rack);
+    groups.set('Drive connections',target);
+    container.append(section);
+  }
   const dimensionSections = new Map();
   const advancedGeometry = 'Advanced · profile & clearances';
   const secondaryGeometry = ['Output connection','Shafts & bores'];
@@ -554,10 +911,13 @@ function renderFields() {
   const specs = [...connectionOptions.flatMap(option => [option, ...schema.fields.filter(f => f.shaft_connection_port === option.shaft_connection_port)]),
     ...schema.fields.filter(f => !f.shaft_connection_port), ...schema.options.filter(f => f.key !== 'variant' && !f.shaft_connection_port)];
   const multistage = doc.family === 'parallel' && isParallelMultistage(doc.draft.options.variant);
+  const wolfrom = doc.stages ? design?.stage_schemas?.[doc.active]?.wolfrom : design?.analysis.wolfrom;
   const stageOrder = [1,2,3].flatMap(s => ['pinion','wheel','module','width','helix','gap','pressure','backlash','profile_shift','center_extra'].map(k => s === 1 ? k : k+s));
   const order = ['configuration','ratio_mode','double_style',...(doc.family === 'face' ? ['pinion','wheel','module','width','offset','helix','radial_setting','gap'] : doc.family === 'rack' ? ['pinion','rack_teeth','module','width','helix','gap','base'] : doc.family === 'hypoid' ? ['pinion','wheel','module','offset','width','spiral_angle'] : doc.family === 'bevel' ? ['pinion','wheel','module','width','spiral_angle','trace_radius','spiral_hand'] : multistage ? stageOrder : mainOrder)];
   specs.sort((a,b) => { const ia = order.indexOf(a.key), ib = order.indexOf(b.key); return (ia < 0 ? 100 : ia)-(ib < 0 ? 100 : ib); });
+  if (isMixed() && tab !== 'motion') renderMixed(container);
   for (const spec of specs) {
+    if (isMixed() && !['input_torque','efficiency'].includes(spec.key)) continue;
     if (doc.family === 'cycloidal' && ['hardware_bolts','hardware_screw'].includes(spec.key)) continue;
     if (spec.key === 'input_rpm' || spec.key === 'harmonic_output' || spec.key === 'io_scheme2' && !['two_stage','two_stage_double'].includes(doc.draft.options.variant) || spec.key === 'double_style' && (doc.family === 'double' || !['double','two_stage_double','three_stage_double','double_helical'].includes(doc.draft.options.variant)) || spec.inactive || spec.key.startsWith('print_') && doc.draft.options.eccentric_design !== 'fdm_bolted') continue;
     const [page, group] = classify(spec); if (page !== tab) continue;
@@ -570,13 +930,14 @@ function renderFields() {
       const advanced = group === advancedGeometry;
       const toothTips = group.endsWith('· tooth tips');
       if (advanced || toothTips || secondaryGeometry.includes(group) || ['Nominal operating loads','Drive connections','Bearings & fits','Standard hardware','Housing & flanges','Ring carrier & flanges','Eccentric shaft construction','Shaft layout','Stage 1','Stage 2','Stage 3'].includes(group)) {
-        section = node('details');
+        const title = advanced ? 'Advanced tooth geometry' : group === 'Drive connections' ? 'Drive · input and output' : group;
+        const open = !toothTips && !['Nominal operating loads','Standard hardware','Eccentric shaft construction'].includes(group);
+        ({section,target} = disclosure(group,title,open));
         if (page === 'dimensions') section.className = advanced ? 'geometry-disclosure' : 'geometry-section';
-        const groupKey = `${tab}:${group}`;
-        section.open = advanced ? advancedOpen : parameterGroupOpen.get(groupKey) ?? (!toothTips && !['Nominal operating loads','Standard hardware','Eccentric shaft construction'].includes(group));
-        section.addEventListener('toggle',() => parameterGroupOpen.set(groupKey,section.open));
-        section.append(node('summary',advanced ? 'Advanced tooth geometry' : group==='Drive connections'?'Drive · input and output':group)); target = node('div',null,'field-group'); section.append(target);
-        if (advanced) section.addEventListener('toggle',() => { advancedOpen = section.open; });
+        if (advanced) {
+          section.open = advancedOpen;
+          section.addEventListener('toggle',() => { advancedOpen = section.open; });
+        }
       } else { section = target = node('div',null,'field-group'); if (group === 'Main geometry') section.className += ' primary-geometry'; else target.append(node('h3',group)); }
       groups.set(group,target);
       if (group === 'Eccentric shaft construction' && doc.family === 'cycloidal' && doc.draft.options.eccentric_design !== 'fdm_bolted') {
@@ -597,19 +958,19 @@ function renderFields() {
       else container.append(section);
     }
     if (spec.key === 'io_scheme' || spec.key === 'io_scheme2') {
-      const target=groups.get(group),drive=makeDriveConnections(spec);target.append(drive);
-      if(drive.classList.contains('direct-drive')) target.parentElement.classList.add('direct-drive-section');
+      groups.get(group).append(makeDriveConnections(spec));
     }
     else if (!(doc.draft.options.bearing_mode === 'manual' && ['bearing','fit','shoulder','seat_allowance','shaft_allowance'].includes(spec.key)) && !(doc.draft.options.hardware_mode === 'none' && spec.key.startsWith('hardware_') && spec.key !== 'hardware_mode')) groups.get(group).append(makeField(spec));
     if (spec.key === 'planets' || spec.key === 'pins') {
       const derived = node('div',null,'derived-row');
-      const value = design && validToken && isCurrent(validToken) && design.family === doc.family ? spec.key === 'planets' ? doc.family === 'wolfrom' ? design.analysis.wolfrom.fixed_ring_teeth : design.values.sun+2*design.values.planet : design.values.pins-1 : null;
+      const local=design?.analysis.stage_parameters?.[doc.active]?.values ?? design?.values;
+      const value = design && validToken && isCurrent(validToken) ? spec.key === 'planets' ? doc.family === 'wolfrom' ? wolfrom?.fixed_ring_teeth : local.sun+2*local.planet : local.pins-1 : null;
       derived.append(node('span',spec.key === 'planets' ? doc.family === 'wolfrom' ? 'First ring teeth · fixed · derived' : 'Ring teeth · derived' : 'Disc lobes · derived'),node('output',value == null ? '—' : String(value)));
       derived.title = 'Calculated from the current tooth counts; edit the source geometry above.'; groups.get(group).append(derived);
     }
     if (doc.family === 'wolfrom' && spec.key === 'module') {
       const derived = node('div',null,'derived-row');
-      const value = design && validToken && isCurrent(validToken) && design.family === doc.family ? design.analysis.wolfrom.module2_mm : null;
+      const value = validToken && isCurrent(validToken) ? wolfrom?.module2_mm : null;
       derived.append(node('span','Second layer module · derived [mm]'),node('output',value == null ? '—' : String(Number(value.toFixed(12)))));
       derived.title = `m2 = m1 × (S + P1) / (Ro − P2)${value == null ? '' : ` = ${value} mm`}. Derived from the accepted design; only the first layer module is editable.`;
       groups.get(group).append(derived);
@@ -641,19 +1002,18 @@ function renderFields() {
   }
   if (!container.children.length) container.append(node('p','No additional parameters for this model.','empty-state'));
   if (tab === 'motion') {
-    const drive=groups.get('Drive connections')?.parentElement;
-    if(drive)container.prepend(drive);
-    const paired=!!container.querySelector('.direct-drive');
-    const operatingNote = 'Set input speed in the motion bar. Operating assumptions are not allowable loads.';
-    const note = node('p',doc.family === 'differential' ? doc.draft.options.configuration === 'classic' ? 'Set carrier input C in the motion bar. Prescribe B−A here to explore the two outputs; this is a speed boundary condition, not another motor.' : 'Input A is set in the motion bar. Set input B here. Both signs use the same world +X direction; the shafts face opposite sides.' : paired?'Motor → input · Load → output':operatingNote,'subtle');
-    if(paired){container.classList.add('direct-motion-panel');note.classList.add('drive-footer');note.title=operatingNote;container.append(note);}else container.prepend(note);
-    if (doc.family === 'differential') {
-      note.classList.add('motion-notation');
-      appendMotionDemos(container);
-      note.after(container.querySelector('.motion-demos'));
+    const drive = groups.get('Drive connections');
+    if (drive) container.prepend(drive.parentElement);
+    if (doc.family === 'differential' && drive) {
+      const classic = doc.draft.options.configuration === 'classic';
+      drive.parentElement.querySelector('summary').title = classic ? 'Carrier input and two side outputs' : 'Two independent inputs';
+      appendMotionDemos(drive);
     }
   }
-  motionDetails.hidden = tab !== 'motion';
+  // Wolfrom already provides model-specific motion details.
+  const memberDetails = container.querySelector('.motion-notes');
+  motionDetails.hidden = tab !== 'motion' || !!memberDetails;
+  (memberDetails ?? motionDetails).append(motionSummary);
   container.append(motionDetails);
   if (focused && fields.has(focused)) {
     const input = fields.get(focused).input;
@@ -665,10 +1025,27 @@ function renderFields() {
 }
 function applyFieldErrors() {
   if (!schema || !doc.draft) return;
-  const parsed = doc.values(schema,linkedFields()); errors = {...errors,...parsed.errors};
-  for (const [key, field] of fields) {
-    field.input.setAttribute('aria-invalid',String(!!errors[key])); field.feedback.textContent = errors[key] ?? ''; field.feedback.hidden = !errors[key];
+  const parsed = modelValues(); errors = {...errors,...parsed.errors};
+  for (const [key, field] of fields) renderFieldFeedback(key,field);
+  if (isMixed()) for (const button of $('parameters').querySelectorAll('[data-stage]')) {
+    button.dataset.error = String(Object.keys(errors).some(key=>key.endsWith(button.dataset.stage)));
   }
+}
+
+function renderFieldFeedback(key,{spec,input,feedback,correction}) {
+  const local = ['integer','number'].includes(spec.type) && !input.readOnly ? numberValue(key==='input_rpm'?doc.rpmEntry:doc.entries[key],spec) : {};
+  const message = local.error || errors[key] || '';
+  input.setAttribute('aria-invalid',String(!!message));
+  const result = fieldFix?.key === key && isCurrent(fieldFix.token) ? fieldFix.message : '';
+  feedback.textContent = result && message ? message+'\n'+result : message;
+  feedback.parentElement.hidden = !message;
+  const numeric = !doc.stages && ['integer','number'].includes(spec.type) && numberValue(doc.entries[key],{type:'number'}).value != null;
+  const eligible = local.correction != null || correctionFields.has(key) || (spec.type === 'integer' && local.error);
+  correction.hidden = !message || !numeric || !eligible || input.disabled || input.readOnly;
+  correction.disabled = !!fieldFix?.pending;
+  correction.title = 'Find a compatible value for this field.';
+  const token = currentToken();
+  correction.onclick = correction.hidden ? null : () => fixField(key, token);
 }
 function switchTab(name) {
   tab = name;
@@ -688,12 +1065,19 @@ function setPickMode(mode) {
   select.value = mode;
   select.dispatchEvent(new Event('change',{bubbles:true}));
 }
+function catalogImage(key) {
+  return `./model-catalog/${key}-matte.png`;
+}
+function modelLabel(family = familyDefinition()) {
+  const variant = schema?.options.find(field => field.key === 'variant')?.choices.find(choice => choice.value === doc.draft.options.variant)?.label;
+  return (family?.label ?? doc.family)+(variant ? ' / '+variant : '');
+}
 function updateModelChip() {
   const family = familyDefinition(); if (!family) return;
-  $('model-catalog-summary').textContent=selectionSummary(family,doc.draft.options);
-  $('model-catalog-image').src='./model-catalog/'+family.key+'.png';
-  const variant = schema?.options.find(field => field.key === 'variant')?.choices.find(choice => choice.value === doc.draft.options.variant)?.label;
-  $('family-variant-chip').textContent = family.label+(variant ? ' / '+variant : '');
+  const model = schema?.family===family.key ? {...family, options:schema.options} : family;
+  $('model-catalog-summary').textContent=selectionSummary(model,doc.draft.options);
+  $('model-catalog-image').src = catalogImage(family.key);
+  $('family-variant-chip').textContent = modelLabel(family);
   $('preview-family').textContent = family.label;
 }
 function updateFamilyHeader() {
@@ -701,7 +1085,8 @@ function updateFamilyHeader() {
   const family = familyDefinition(); $('family').value = doc.family; $('family-description').textContent = family.description; $('family').title = family.description; $('model-title').textContent = family.label; updateModelChip();
 }
 function schemaParameters() {
-  const parameters={...doc.draft.options};let incomplete=false;
+  const parameters=doc.activeOptions();let incomplete=false;
+  if (isMixed()) parameters.stage_count=doc.stageCount;
   if(doc.family==='cycloidal')for(const field of schema.fields){
     const parsed=numberValue(doc.entries[field.key],field);
     if(parsed.error)incomplete=true;
@@ -714,16 +1099,72 @@ async function refreshSchema() {
   schemaPending = true; updateActions();
   try {
     const request=schemaParameters();
-    const result = await engine.request('schema',{family,parameters:request.parameters});
+    const result = await engine.request('schema',{family,parameters:request.parameters,placed:!!doc.stages});
     if(request.incomplete && result.eccentric_interface_presets)result.eccentric_interface_presets=result.eccentric_interface_presets.map(p=>({...p,available:false,reason:'Complete the current dimensions before applying a preset.'}));
     if (serial !== schemaSerial || !isCurrent(token)) return false;
-    schema = result; doc.ensure(schema); schemaPending = false; renderFields(); return true;
+    schema = result;
+    if(doc.stages)Object.assign(schema.fields.find(f=>f.key==='input_rpm'),{minimum:-100000,maximum:100000});
+    doc.ensure(schema); schemaPending = false; renderFields(); return true;
   } catch (error) {
     if (serial === schemaSerial && isCurrent(token) && error.name !== 'AbortError') { schemaPending = false; setPreviewError(error.message); handleFatal(error); updateActions(); }
     return false;
   }
 }
 let minimumJob = null, minimumContext = null;
+let manualField = null;
+let correctionFields = new Set(), fieldFix = null;
+function clearFieldCorrection() {
+  manualField = null;
+  correctionFields.clear();
+  fieldFix = null;
+}
+function rememberManualField(key) {
+  clearFieldCorrection();
+  manualField = {key,token:currentToken()};
+}
+function editModelNumber(key,text) {
+  doc.editNumber(key,text);
+  rememberManualField(key);
+}
+async function fixField(key, token) {
+  if (!isCurrent(token) || fieldFix?.pending || busy || schemaPending || linkedFields().has(key)) return;
+  const text = doc.entries[key].text;
+  const parsed = modelValues();
+  const job = fieldFix = {key,token,pending:true,message:'Checking compatible values…'};
+  const repaint = () => { applyFieldErrors(); syncMotionControl(); };
+  if (Object.keys(parsed.errors).some(k => k !== key)) {
+    job.pending = false;
+    job.message = 'Check the other invalid fields first.';
+    repaint(); return;
+  }
+  repaint();
+  try {
+    const previous = design?.family === doc.family ? design.values[key] : null;
+    const {value} = await engine.request('field_correction',{family:doc.family,key,text,parameters:parsed.values,
+      previous,quality:doc.state.quality || {}});
+    if (fieldFix !== job || !isCurrent(token)) return;
+    if (busy || schemaPending) { job.message = ''; return; }
+    if (value == null) {
+      job.message = 'No compatible value found for this field.';
+      return;
+    }
+    const input = key === 'input_rpm' ? $('motion-rpm') : fields.get(key)?.input;
+    if (input) input.value = value;
+    doc.barrier(); editModelNumber(key,value); doc.barrier();
+    input?.focus();
+    if (speedKeys.has(key)) scheduleGeneration(0);
+  } catch (error) {
+    if (fieldFix === job && isCurrent(token)) {
+      job.message = 'Calculation failed.';
+      handleFatal(error);
+    }
+  } finally {
+    if (fieldFix === job && isCurrent(token)) {
+      job.pending = false;
+      repaint();
+    }
+  }
+}
 const committedEmptyFields = new Set();
 const currentMinimumContext = () => JSON.stringify([doc.identity,doc.family,doc.draft?.options]);
 function commitEmptyField(spec,input) {
@@ -739,7 +1180,7 @@ function startMinimumSearch() {
       !design || design.family !== doc.family || !schema || schemaPending || busy || startup) return false;
   if (minimumJob) return true;
   if (analysisActive) return false;
-  const parsed = doc.values(schema,linkedFields()), keys = Object.keys(parsed.errors);
+  const parsed = modelValues(), keys = Object.keys(parsed.errors);
   if (!keys.length || keys.some(key => !committedEmptyFields.has(key) || doc.entries[key]?.text.trim() ||
       !Number.isFinite(design.values[key]))) return false;
   const parameters = {...design.values,...parsed.values};
@@ -764,10 +1205,28 @@ function scheduleGeneration(delay = 300) {
   clearTimeout(generationTimer); if (!catalog || startup || busy) return;
   generationTimer = setTimeout(() => generateCurrent(),delay);
 }
-async function generateCurrent() {
+let stageVisibility = null;
+function syncModelVisibility(reset) {
+  const defaultSupports = doc.family === 'differential' || isMixed();
+  if (multipleStages()) {
+    // Interstage links are supports. Apply the default once per entry, even
+    // when the active family stays the same, then respect the viewer toggle.
+    if (stageVisibility?.identity !== doc.identity) {
+      stageVisibility = {identity:doc.identity, before:stageVisibility?.before ?? viewer.supports};
+      viewer.supports = true;
+    }
+  } else if (stageVisibility) {
+    viewer.supports = stageVisibility.identity === doc.identity && !defaultSupports
+      ? stageVisibility.before : defaultSupports;
+    stageVisibility = null;
+  } else if (reset) viewer.supports = defaultSupports;
+  $('show-supports').checked = viewer.supports;
+  if (reset) viewer.housing = $('show-housing').checked = false;
+}
+async function generateCurrent(prepared=null,fit=false) {
   if (!schema || busy || startup || schemaPending) return;
   if (rateEditing && rateSource === design) return commitRates();
-  const token = currentToken(), family = doc.family, parsed = doc.values(schema,linkedFields());
+  const token = currentToken(), family = doc.family, parsed = modelValues();
   errors = parsed.errors; applyFieldErrors();
   if (Object.keys(errors).length) {
     const field = Object.keys(errors)[0];
@@ -779,15 +1238,23 @@ async function generateCurrent() {
   try {
     // Wolfrom rejection retains the accepted worker source; document tokens
     // keep the rejected draft stale while its source snapshot remains usable.
-    if (family !== 'wolfrom' && !(family === 'parallel' && isParallelMultistage(doc.draft.options.variant))) sourceParameters = null;
-    const result = await engine.request('generate',{family,parameters:parsed.values,quality:doc.state.quality || {},component_sheets:doc.state.component_sheets || {}});
+    if (!doc.stages && family !== 'wolfrom' && !(family === 'parallel' && isParallelMultistage(doc.draft.options.variant))) sourceParameters = null;
+    const options={quality:doc.state.quality || {},component_sheets:doc.state.component_sheets || {}};
+    if (!prepared && doc.stages && doc.state.pending && doc.state.component_sheets) {
+      await stageSource(options,doc.stages.map((_,i)=>i));
+      if (serial !== operationSerial || !isCurrent(token)) return;
+    }
+    const result = prepared ?? await (doc.stages ? engine.request('stage_generate',{...options,stages:doc.stageValues(parsed.values)}) :
+      engine.request('generate',{...options,family,parameters:parsed.values}));
     if (serial !== operationSerial || !isCurrent(token)) return;
-    generationRunning = false; fatal = false; rateEditing = false; rateSource = null; nominalFrame = null; doc.normalize(result.values,schema);
-    const changedFamily = lastFamily !== family;
-    if (changedFamily) { viewer.supports = family === 'differential'; viewer.housing = false; }
-    viewer.setDesign(result,{fit: changedFamily || !design}); design = result; lastFamily = family; rememberSourceParameters();
-    validToken = token; phase = 0; syncPhaseControl();
-    if (changedFamily) { viewer.supports = family === 'differential'; $('show-supports').checked = viewer.supports; viewer.housing = false; $('show-housing').checked = false; }
+    generationRunning = false; fatal = false; rateEditing = false; rateSource = null; nominalFrame = null;
+    if(result.stages)doc.syncStages(result);else doc.normalize(result.values,schema);
+    const wasMixed = design?.family === 'planetary' && design.values.variant === 'mixed';
+    syncModelVisibility(lastFamily !== family || wasMixed !== isMixed());
+    viewer.setStageView?.(0,true,false,false);
+    viewer.setDesign(result); design = result; lastFamily = family; rememberSourceParameters();
+    stageControls();if(result.stages)stageView(fit || !prepared);
+    validToken = token; phase = result.display_frame?.phase ?? 0; syncPhaseControl();
     $('stage-message').hidden = true; $('stale-banner').hidden = true;
     setPreviewError();
     $('model-meta').textContent = `${result.triangle_count.toLocaleString()} triangles · preview mesh · mm`;
@@ -796,7 +1263,8 @@ async function generateCurrent() {
     if (initialClean) { initialClean = false; doc.markSaved(); } else saveRecovery();
     status('✓ Geometry generated');
     events.dispatchEvent(new CustomEvent('design',{detail:{design:result,token:clone(token)}}));
-    if (await requestPose(0)) nominalFrame = clone(viewer.frame);
+    if (result.nominal_frame) nominalFrame = result.nominal_frame;
+    else if (await requestPose(0)) nominalFrame = clone(viewer.frame);
   } catch (error) {
     if (serial !== operationSerial || !isCurrent(token) || error.name === 'AbortError') return;
     generationRunning = false; validToken = null; setPlaying(false);
@@ -804,6 +1272,15 @@ async function generateCurrent() {
     setPreviewError(message);
     const known = new Set([...schema.fields,...schema.options].map(f => f.key));
     for (const key of error.fields || []) if (known.has(key)) errors[key] = error.fieldMessages?.[key] || error.message;
+    if (error.kind !== 'internal') {
+      const involved = error.fields || [];
+      correctionFields = new Set(Object.keys(error.corrections || {}));
+      if (manualField && isCurrent(manualField.token) && (!involved.length || involved.includes(manualField.key))) {
+        correctionFields.add(manualField.key);
+        errors[manualField.key] ||= error.message;
+      }
+      if (!correctionFields.size) correctionFields = new Set(involved);
+    }
     applyFieldErrors();
     $('stale-banner').hidden = !design; handleFatal(error); updateActions();
   }
@@ -813,6 +1290,7 @@ function handleFatal(error) {
   fatal = true; validToken = null; setPlaying(false); stageMessage('The calculation engine stopped',error.message,{retry:true}); updateActions();
 }
 async function onDocumentChange(event) {
+  if (manualField && !isCurrent(manualField.token)) clearFieldCorrection();
   if (speedSliderPreview && !isCurrent(speedSliderPreview.token)) {
     speedSliderPreview = null; speedSliderActive = false; speedSliderKeyActive = false;
   }
@@ -827,8 +1305,9 @@ async function onDocumentChange(event) {
   if (!analysisActive && !rateEditing && isQualityEdit()) { qualityCompletion=applyQuality();await qualityCompletion;return; }
   if (!analysisActive && isSpeedEdit()) {
     clearTimeout(generationTimer); validToken = null; rateEditing = true; rateSource = design; ++operationSerial;
+    if (isMixed()) renderFields();
     events.dispatchEvent(new CustomEvent('invalidate',{detail:{token:currentToken()}}));
-    errors = doc.values(schema,linkedFields()).errors; applyFieldErrors();
+    errors = modelValues().errors; applyFieldErrors();
     const incomplete = Object.keys(errors).length > 0;
     setPreviewError(incomplete ? 'Complete the input speed. Export is blocked.' : '');
     if (!incomplete) status('Input speed edited · press Enter or leave the field to apply.','warning');
@@ -838,7 +1317,7 @@ async function onDocumentChange(event) {
   }
   invalidate();
   const family = familyDefinition(); if (!family) return;
-  schema = family; doc.ensure(schema); updateFamilyHeader();
+  schema = family; if(!doc.stages)doc.ensure(schema); updateFamilyHeader();stageControls();
   // Schema replies carry the same identity/revision guard as geometry replies.
   // A later keystroke starts its own schema request, so a stale schema cannot
   // replace labels, defaults, context drafts or edit text.
@@ -863,6 +1342,14 @@ async function requestPose(nextPhase) {
     return false;
   } finally { if (poseCompletion === completion) posePending = false; finishPose(); }
 }
+function paintTrack(slider) {
+  if (!viewer?.workspacePlane || slider.dataset.playing === 'true') return;
+  const span = slider.max-slider.min;
+  const fraction = span ? (slider.valueAsNumber-slider.min)/span : 0;
+  const radius = slider === $('rpm-slider') ? 10 : 8;
+  slider.style.setProperty('--filled',`calc(${100*fraction}% + ${radius*(1-2*fraction)}px)`);
+}
+
 function syncPhaseStripes() {
   // Retiming the same animation preserves its current position at RPM edits.
   const rpm = Math.abs(design?.values.input_rpm ?? 0);
@@ -874,9 +1361,20 @@ function syncPhaseStripes() {
     }
   }
 }
+function rackPosition() {
+  return viewer?.frame?.parts?.find(part => part.index === 1)?.matrix?.[12] ?? 0;
+}
+function remainingRackTravel(position) {
+  const [low,high] = design.analysis.rack.travel_limits_mm;
+  return `−X   ${Math.max(0,position-low).toFixed(3)} mm\n+X   ${Math.max(0,high-position).toFixed(3)} mm`;
+}
 function syncPhaseControl() {
   const degrees=phase*180/Math.PI;
-  const rack=viewer?.frame?.parts?.find(part=>part.index===1)?.matrix?.[12]??0;
+  const rack = design?.family === 'rack' ? rackPosition() : 0;
+  if (design?.family === 'rack' && tab === 'motion') {
+    const remaining = $('rack-remaining');
+    if (remaining) remaining.textContent = remainingRackTravel(rack);
+  }
   const text=design?.family==='rack'?`Rack travel · ${rack>=0?'+':''}${rack.toFixed(3)} mm`:`Reference phase · ${(((degrees%360)+360)%360).toFixed(1)}°`;
   if($('motion-phase').textContent!==text)$('motion-phase').textContent=text;
   const travelLimits = design?.analysis?.rack?.travel_limits_mm;
@@ -893,6 +1391,7 @@ function syncPhaseControl() {
   $('phase-range').min=String(limits?limits[0]*180/Math.PI:0);$('phase-range').max=String(limits?limits[1]*180/Math.PI:360);
   $('phase-range').setAttribute('aria-valuetext',text);
   if(scrubTarget===null)$('phase-range').value=String(limits||degrees>=0&&degrees<=360?degrees:((degrees%360)+360)%360);
+  paintTrack($('phase-range'));
 }
 function scrubPreviewPhase() {
   closeToothDetail(false);
@@ -917,7 +1416,7 @@ function tick(time) {
     const elapsed = Math.min(.15,(time-lastTick)/1000); lastTick = time;
     const motion = design.motion;
     const moving = [...Object.values(motion.rates),...Object.values(motion.angular_rates),...motion.coordinates.map(c => c.rate)].flat(Infinity).some(rate => typeof rate === 'number' && rate !== 0);
-    const rate = moving ? motion.phase_radians_per_second * Number($('playback-speed').value) : 0;
+    const rate = moving ? motion.phase_radians_per_second : 0;
     if (rate !== 0 && elapsed > 0) requestPose(phase+elapsed*rate);
   }
   animationFrame = requestAnimationFrame(tick);
@@ -933,11 +1432,14 @@ function rememberSourceParameters() {
   // parallel/spur's double_style) which canonical generation intentionally omits.
   // Retain the exact normalized document snapshot that generated this source;
   // never treat an arbitrary absent canonical key as safe to ignore.
-  sourceParameters = {identity:doc.identity,family:doc.family,values:clone(doc.values(schema,linkedFields()).values),quality:clone(doc.state.quality || {})};
+  sourceParameters = {epoch:engine.epoch,identity:doc.identity,family:doc.family,active:doc.active,stages:JSON.stringify(doc.stages),values:clone(modelValues().values),quality:clone(doc.state.quality || {})};
+}
+function sameStageSource() {
+  return !doc.state.pending && sourceParameters?.active===doc.active && sourceParameters.epoch===engine.epoch && sourceParameters.stages===JSON.stringify(doc.stages);
 }
 function isQualityEdit() {
-  return design && !busy && !schemaPending && !generationRunning && sourceParameters?.identity===doc.identity && sourceParameters.family===doc.family &&
-    JSON.stringify(sourceParameters.values)===JSON.stringify(doc.values(schema,linkedFields()).values) &&
+  return sameStageSource() && design && !busy && !schemaPending && !generationRunning && sourceParameters?.identity===doc.identity && sourceParameters.family===doc.family &&
+    JSON.stringify(sourceParameters.values)===JSON.stringify(modelValues().values) &&
     (JSON.stringify(sourceParameters.quality || {})!==JSON.stringify(doc.state.quality || {}) || !validToken);
 }
 async function applyQuality() {
@@ -979,10 +1481,11 @@ async function qualityDialog() {
 }
 
 function isSpeedEdit() {
+  if(!sameStageSource())return false;
   if (JSON.stringify(sourceParameters?.quality || {})!==JSON.stringify(doc.state.quality || {})) return false;
-  if (!design || !schema || schemaPending || generationRunning || busy || fatal || design.family !== doc.family ||
+  if (!design || !schema || schemaPending || generationRunning || busy || fatal || design.family !== (doc.stages?'stage_chain':doc.family) ||
       sourceParameters?.identity !== doc.identity || sourceParameters.family !== doc.family) return false;
-  const parsed = doc.values(schema,linkedFields());
+  const parsed = modelValues();
   if (Object.keys(parsed.errors).some(key => !speedKeys.has(key))) return false;
   const geometricSources = values => Object.fromEntries(Object.entries(values._decimal_inputs || {}).filter(([key])=>!speedKeys.has(key)));
   if (JSON.stringify(geometricSources(parsed.values))!==JSON.stringify(geometricSources(sourceParameters.values))) return false;
@@ -990,14 +1493,39 @@ function isSpeedEdit() {
   return [...keys].every(key => speedKeys.has(key) || Object.hasOwn(parsed.values,key) &&
     Object.hasOwn(sourceParameters.values,key) && parsed.values[key] === sourceParameters.values[key]);
 }
-const scaleRPM = value => Math.sign(value)*Math.log1p(Math.abs(value));
-const unscaleRPM = value => Math.sign(value)*Math.expm1(Math.abs(value));
+let reverseAtZero = null;
+function reversedRPM(value) {
+  return value < 0 || (value === 0 && reverseAtZero === doc.identity);
+}
+function reverseInput() {
+  const spec = schema?.fields.find(f => f.key === 'input_rpm');
+  if (!spec || busy || schemaPending || speedSliderActive) return;
+  const entry = doc.rpmEntry, {value} = numberValue(entry,spec);
+  if (value == null) return;
+  if (value === 0) {
+    reverseAtZero = reversedRPM(value) ? null : doc.identity;
+    syncMotionControl();
+    return;
+  }
+  const source = entry.typed ? entry.text : typeof entry.source==='string' ? entry.source : String(value);
+  const text = source.trim();
+  doc.barrier();
+  editSpeed(-value, text.startsWith('-') ? text.slice(1) : '-' + text.replace(/^\+/,''));
+  doc.barrier();
+}
+function stepInput(delta) {
+  const spec = schema?.fields.find(f => f.key === 'input_rpm');
+  if (!spec) return;
+  const {value} = numberValue(doc.rpmEntry,spec);
+  if (value != null) editSpeed(Math.max(0,Math.abs(value)+delta)*(reversedRPM(value) ? -1 : 1));
+}
 function syncMotionControl() {
   const spec = schema?.fields.find(f => f.key === 'input_rpm');
   const input = $('motion-rpm'); input.disabled = !spec || busy || schemaPending;
-  for (const id of ['rpm-minus','rpm-plus','rpm-slider']) $(id).disabled = input.disabled;
-  if (!spec || !doc.draft) return;
-  input.value = speedSliderPreview ? String(speedSliderPreview.value) : doc.entries.input_rpm?.text ?? '';
+  input.dataset.preview = String(!!speedSliderPreview);
+  for (const id of ['rpm-minus','rpm-plus','rpm-slider','rpm-direction']) $(id).disabled = input.disabled;
+  if (!spec || !doc.draft) { $('error-input_rpm').parentElement.hidden = true; return; }
+  input.value = speedSliderPreview ? String(speedSliderPreview.value) : doc.rpmEntry?.text ?? '';
   // A family edit can arrive before its async schema: include the actual
   // help content so an old spec cannot be cached under the new family.
   const helpKey = JSON.stringify([doc.family,doc.draft.options.configuration ?? '',spec.help ?? null]);
@@ -1005,22 +1533,35 @@ function syncMotionControl() {
     if (spec.help) bindParameterHelp(input.closest('.input-controls'),spec,input);
     input.dataset.helpKey = helpKey;
   }
-  const parsed = numberValue(doc.entries.input_rpm,spec), error = parsed.error;
-  input.setAttribute('aria-invalid',String(!!error));
-  const low = spec.minimum ?? 0, high = spec.maximum ?? 100000, value = parsed.value ?? design?.values.input_rpm ?? spec.default;
-  $('rpm-slider').min = scaleRPM(low); $('rpm-slider').max = scaleRPM(high);
-  if (!speedSliderActive) $('rpm-slider').value = scaleRPM(value);
-  $('rpm-slider').setAttribute('aria-valuetext',`${speedSliderPreview?.value ?? value} rpm`);
-  $('motion-rpm').title = doc.family === 'wolfrom' ? 'Signed sun input speed. Positive rotation is counterclockwise viewed from +Z toward the XY plane.' : spec.label;
-  $('motion-caption').textContent = doc.family === 'wolfrom' ? 'Sun input speed' : doc.family === 'differential' ? doc.draft.options.configuration === 'classic' ? 'Carrier input speed' : 'Input A speed' : doc.family === 'planetary' && ['two_stage','two_stage_double'].includes(doc.draft.options.variant) ? 'Input speed · stage 1' : 'Input speed';
+  const parsed = numberValue(doc.rpmEntry,spec), error = parsed.error;
+  input.setAttribute('aria-describedby','error-input_rpm');
+  renderFieldFeedback('input_rpm',{spec,input,feedback:$('error-input_rpm'),correction:$('rpm-correction')});
+  const value = parsed.value ?? design?.values.input_rpm ?? spec.default;
+  const slider = $('rpm-slider');
+  slider.min = 0; slider.max = 1000;
+  if (value) reverseAtZero = value < 0 ? doc.identity : null;
+  $('rpm-direction').setAttribute('aria-pressed',String(reversedRPM(value)));
+  // Several positions on the continuous track can round to the same RPM.
+  // Keep the released position through worker replies, but not a new edit.
+  if (!speedSliderActive) {
+    const keepPosition = releasedSpeed && isCurrent(releasedSpeed.token) && releasedSpeed.rpm === value;
+    slider.value = keepPosition ? releasedSpeed.position : Math.min(Math.abs(value),1000);
+  }
+  paintTrack(slider);
+  slider.setAttribute('aria-valuetext',`${speedSliderPreview?.value ?? value} rpm`);
+  $('motion-rpm').title = doc.stages ? 'Signed input RPM at the first stage, about its local input axis.' : doc.family === 'wolfrom' ? 'Signed sun input speed. Positive rotation is counterclockwise viewed from +Z toward the XY plane.' : spec.label;
+  $('motion-caption').textContent = doc.stages ? 'Global input speed' : doc.family === 'wolfrom' ? 'Sun input speed' : doc.family === 'differential' ? doc.draft.options.configuration === 'classic' ? 'Carrier input speed' : 'Input A speed' : doc.family === 'planetary' && ['two_stage','two_stage_double'].includes(doc.draft.options.variant) ? 'Input speed · stage 1' : 'Input speed';
 }
 function previewSpeed(value) {
   const spec = schema?.fields.find(f => f.key === 'input_rpm');
   if (!spec || busy || schemaPending) return;
+  if (!speedSliderActive) closeParameterHelp({dismiss:true});
   speedSliderActive = true;
   speedSliderPreview = {value:Math.max(spec.minimum ?? 0,Math.min(spec.maximum ?? 100000,value)),token:currentToken(),source:design};
   // This is presentation only: document/history/worker keep the applied RPM.
+  $('motion-rpm').dataset.preview = 'true';
   $('motion-rpm').value = String(speedSliderPreview.value);
+  paintTrack($('rpm-slider'));
   $('rpm-slider').setAttribute('aria-valuetext',`${speedSliderPreview.value} rpm`);
 }
 function cancelSpeedPreview() {
@@ -1029,16 +1570,19 @@ function cancelSpeedPreview() {
 }
 function commitSpeedPreview() {
   const pending = speedSliderPreview;
-  speedSliderPreview = null; speedSliderActive = false; speedSliderKeyActive = false;
+  speedSliderPreview = null; speedSliderKeyActive = false;
   if (pending && isCurrent(pending.token) && design === pending.source && !busy && !schemaPending) {
+    const position = $('rpm-slider').value;
     doc.barrier(); editSpeed(pending.value); doc.barrier();
+    releasedSpeed = {position,rpm:pending.value,token:currentToken()};
   }
+  speedSliderActive = false;
   syncMotionControl();
 }
-function editSpeed(value) {
+function editSpeed(value, exactText) {
   const spec = schema?.fields.find(f => f.key === 'input_rpm'); if (!spec || busy) return;
-  const text = String(Math.max(spec.minimum ?? 0,Math.min(spec.maximum ?? 100000,value)));
-  if (doc.entries.input_rpm?.text !== text) doc.editNumber('input_rpm',text);
+  const text = exactText ?? String(Math.max(spec.minimum ?? 0,Math.min(spec.maximum ?? 100000,value)));
+  if (doc.rpmEntry?.text !== text) doc.editNumber('input_rpm',text);
   if (!rateEditing) return;
   sliderRateQueued = true;
   clearTimeout(generationTimer); commitRates();
@@ -1059,7 +1603,7 @@ function commitRates() {
 async function performRateCommit() {
   clearTimeout(generationTimer);
   if (!rateEditing || ratePending || rateSource !== design || busy) return false;
-  const parsed = doc.values(schema,linkedFields()); errors = parsed.errors; applyFieldErrors(); syncMotionControl();
+  const parsed = modelValues(); errors = parsed.errors; applyFieldErrors(); syncMotionControl();
   if (Object.keys(errors).length) {
     const message = 'Complete the input speed. Export is blocked.';
     setPreviewError(message); updateActions(); return false;
@@ -1075,18 +1619,23 @@ async function performRateCommit() {
     if (!isCurrent(token) || !rateEditing || rateSource !== source || design !== source) return false;
     const patch = {};
     for (const key of speedKeys) if (Object.hasOwn(parsed.values,key)) patch[key] = parsed.values[key];
-    const result = await engine.request('rates',{design_id:source.design_id,rpm_patch:patch,phase});
+    const sources = Object.fromEntries(Object.entries(parsed.values._decimal_inputs ?? {}).filter(([key]) => Object.hasOwn(patch,key)));
+    const payload = {design_id:source.design_id,rpm_patch:patch,phase};
+    if (Object.keys(sources).length) payload.rpm_sources = sources;
+    const result = await engine.request('rates',payload);
     if (rateSource !== source || design !== source) return false;
     // Retain packed CPU buffers, GPU resources, selection and the exact current
     // matrix/deformation frame. The canonical plan now continues from that pose.
     const {ports,buffers,...metadata} = result; Object.assign(source,metadata);
     for (const {index,port} of ports) source.parts[index].port = port;
     viewer.design = source;
+    $('motion-summary').textContent = source.motion.message;
     // Resume from this commit time: resetting to zero would discard another
     // display frame after every live slider edit.
     ratePending = false; lastTick = playing ? performance.now() : 0;
     if (isCurrent(token)) {
-      doc.normalize(result.values,schema); rememberSourceParameters(); validToken = token; rateEditing = false; rateSource = null;
+      if(result.stages)doc.syncStages(result);else doc.normalize(result.values,schema);
+      rememberSourceParameters(); validToken = token; rateEditing = false; rateSource = null;
       $('stale-banner').hidden = true; setPreviewError(); renderFields(); status('Geometry generated'); saveRecovery();
       events.dispatchEvent(new CustomEvent('design',{detail:{design:source,token:currentToken()}}));
     } else if (!sliderRateQueued && document.activeElement !== $('motion-rpm')) scheduleGeneration(0);
@@ -1130,108 +1679,114 @@ function appendMotionDemos(container) {
   }
   container.append(row);
 }
+function appendMember(body,role,title,member) {
+  const row = node('div',null,'io-role io-'+role), value = node('strong',member);
+  row.append(node('span',title),value);
+  body.append(row);
+  return value;
+}
 function makeDriveConnections(spec) {
-  const body = node('div',null,'drive-connections'), active = doc.draft.options[spec.key];
+  const body = node('div',null,'drive-connections');
+  const active = doc.draft.options[spec.key] ?? spec.default;
+  const stage = doc.stages && currentValid() && design.analysis.kinematics.stage_results[doc.active];
   if (doc.family === 'wolfrom') {
     body.classList.add('fixed-drive');
-    body.append(node('h3','Fixed Wolfrom drive connections'));
-    const details=node('details',null,'motion-notes');details.append(node('summary','Motion details'));
-    for (const [role,member] of [['Input · apply motion here','Sun'],['Fixed to frame','First ring'],['Output · connect the load here','Second ring · exposed annulus']]) {
-      const style=role.startsWith('Input')?'io-input':role.startsWith('Output')?'io-output':'io-fixed';
-      const row = node('div',null,'io-role '+style); row.append(node('span',role),node('strong',member)); body.append(row);
-    }
-    details.append(node('p','The common carrier is free. Both planet rims are rigidly joined.','subtle'),node('p','Positive rotation is counterclockwise viewed from +Z toward the XY plane. Physical backdrivability is not established.','subtle'));
-    const result = design?.analysis.kinematics?.stage_results?.[0];
-    if (result && currentValid()) {
+    appendMember(body,'fixed','Fixed member','First ring');
+    appendMember(body,'input','Input','Sun');
+    appendMember(body,'output','Output','Second ring · exposed annulus');
+    const details = node('details',null,'motion-notes');
+    details.append(node('summary','Motion details'),
+      node('p','The common carrier is free. Both planet rims are rigidly joined.','subtle'),
+      node('p',doc.stages?'Signs about local shaft axes':'Positive rotation is counterclockwise viewed from +Z toward the XY plane. Physical backdrivability is not established.','subtle'));
+    const result = !doc.stages && currentValid() && design.analysis.kinematics.stage_results[0];
+    if (result) {
       const q = result.rates_rpm;
-      const output=node('div',null,'drive-result'),value=node('strong',automaticText(q.output));value.append(node('small','rpm'));output.append(node('span','Nominal output'),value);body.append(output);
       details.append(node('p',`Ratio ${signed(result.signed_ratio,4)} : 1 · sun ${automaticText(q.sun)} rpm · carrier ${automaticText(q.carrier)} rpm · compound spin ${automaticText(q.planet)} rpm · output ring ${automaticText(q.output)} rpm · fixed first ring ${automaticText(q.ring)} rpm`,'subtle'));
     }
     body.append(details);
-    if (spec.help) bindParameterHelp(body,spec,body.querySelector('input,select,button') ?? body);
-    return body;
-  }
-  if (doc.family === 'worm') {
+  } else if (doc.family === 'worm') {
     body.classList.add('fixed-drive');
-    for (const [role, member, style] of [['Input','Worm','io-input'], ['Output','Wheel','io-output']]) {
-      const row = node('div',null,'io-role '+style);
-      row.append(node('span',role),node('strong',member)); body.append(row);
+    appendMember(body,'input','Input','Worm');
+    appendMember(body,'output','Output','Wheel');
+  } else if (spec.choices.some(choice => choice.value === 'forward')) {
+    const members = spec.choices.find(choice => choice.value === 'forward').label.split(' → ');
+    body.classList.add('direct-drive');
+    const group = node('div',null,'io-role');
+    group.classList.add('io-input');
+    const cards = node('div',null,'drive-member-cards');
+    cards.setAttribute('role','radiogroup');
+    cards.setAttribute('aria-label','Input');
+    for (const [index,member] of members.entries()) {
+      const value = index ? 'reverse' : 'forward';
+      const card = node('label',null,'drive-member-card'), radio = node('input');
+      radio.type = 'radio'; radio.name = spec.key; radio.value = value;
+      radio.checked = value === active; radio.disabled = busy || schemaPending;
+      radio.addEventListener('change',() => { if (radio.checked) changeOption(spec.key,value); });
+      if (member.includes(' · ')) card.title = member;
+      card.append(radio,node('span',member.split(' · ')[0]));
+      cards.append(card);
     }
-    const output = design?.analysis.output;
-    if (output && currentValid()) {
-      const result = node('div',null,'drive-result'), value = node('strong',automaticText(output.rpm));
-      value.append(node('small','rpm')); result.append(node('span','Nominal output'),value); body.append(result);
-    }
-    return body;
-  }
-  const triples = spec.choices.every(choice => choice.value.split('_').length === 3);
-  if (!triples) {
+    group.append(node('span','Input'),cards);
+    body.append(group);
+    const output = members[active === 'forward' ? 1 : 0];
+    const value = appendMember(body,'output','Output',output.split(' · ')[0]);
+    if (output.includes(' · ')) value.title = output;
+    if (doc.stages && ['bevel','face','hypoid'].includes(doc.family))
+      body.append(node('p','Positive rotation: pinion about local +X, wheel about local +Z.','subtle'));
     if (doc.family === 'parallel' && isParallelMultistage(doc.draft.options.variant) && currentValid()) {
       const rates = design.analysis.kinematics.shaft_rates_rpm;
       body.append(node('p',rates.map((r,i) => `Shaft ${i+1}: ${automaticText(r)} rpm`).join(' · '),'subtle'));
     }
-    const forward=spec.choices.find(c=>c.value==='forward');
-    const members=(forward?.label??'').split(' → ');
-    // Only true two-member selectors use the paired cards. Three-member,
-    // differential and fixed-topology mechanisms keep their existing controls.
-    if(members.length===2&&spec.choices.length===2) {
-      body.classList.add('direct-drive');
-      body.append(node('div','Choose the driving member','direct-drive-caption'));
-      const cards=node('div',null,'drive-member-cards');cards.setAttribute('role','radiogroup');cards.setAttribute('aria-label','Choose the driving member');
-      for(const [index,member]of members.entries()) {
-        const value=index?'reverse':'forward', selected=value===active;
-        const card=node('label',null,'drive-member-card'),heading=node('span',null,'drive-member-heading'),radio=node('input');
-        radio.type='radio';radio.name=spec.key;radio.value=value;radio.checked=selected;radio.disabled=busy||schemaPending;
-        radio.setAttribute('aria-label',member);
-        heading.append(node('span',member),radio);
-        const role=node('span',null,'drive-member-role');role.append(node('span',selected?'Input':'Output'),node('span',selected?'Motor':'Load'));card.append(heading,role);
-        radio.addEventListener('change',()=>{if(radio.checked)changeOption(spec.key,value);});cards.append(card);
-      }
-      const direction=node('div',null,'drive-direction');
-      const ordered=active==='reverse'?[members[1],members[0]]:members;
-      direction.append(node('span',ordered[0]),node('span',' → '),node('span',ordered[1]));
-      body.append(cards,direction);
-      const output=design?.analysis.output;
-      if(output&&currentValid()) {
-        const result=node('div',null,'drive-result'),value=node('strong',(Math.abs(output.rpm)>=.005&&Math.abs(output.rpm)<1e7)||output.rpm===0?output.rpm.toFixed(2):output.rpm.toExponential(2));
-        value.append(node('small','rpm'));result.append(node('span','Nominal output'),value);body.append(result);
-      }
-      const reset=node('button',null,'flat drive-reset');reset.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11A9 9 0 1 1 5.9 17.7M3 4v7h7"/></svg>';reset.append(node('span','Reset arrangement'));reset.disabled=busy||schemaPending;
-      reset.addEventListener('click',()=>changeOption(spec.key,spec.default));body.append(reset);
-      if (spec.help) bindParameterHelp(body,spec,body.querySelector('input,select,button') ?? body);
-    } else for (const choice of spec.choices) {
-      const label = node('label',null,'check-control'), radio = node('input'); radio.type = 'radio'; radio.name = spec.key; radio.checked = choice.value === active; radio.disabled = busy || schemaPending;
-      radio.addEventListener('change',() => { if (radio.checked) changeOption(spec.key,choice.value); }); label.append(radio,node('span',choice.label)); body.append(label);
+  } else {
+    body.classList.add('multi-member-drive');
+    const names = new Map();
+    for (const choice of spec.choices) {
+      const members = choice.value.split('_'), captions = choice.label.split(/ → | · /);
+      if (captions.length === 3) members.forEach((member,i) => names.set(member,i === 2 ? captions[i].replace(/ fixed$/,'') : captions[i]));
     }
-    return body;
+    const [source,target,fixed] = active.split('_');
+    const printed = doc.family === 'cycloidal' && doc.draft.options.eccentric_design === 'fdm_bolted';
+    const routes = spec.choices.map(c => c.value.split('_')).filter(([driver]) => !printed || driver === 'eccentric');
+    const two = doc.family === 'planetary' && ['two_stage','two_stage_double'].includes(doc.draft.options.variant);
+    if (two) body.append(node('h3',spec.key === 'io_scheme2' ? 'Stage 2' : 'Stage 1'));
+    for (const [role,title,current] of [['fixed','Fixed member',fixed],['input','Input',source]]) {
+      const values = new Set(role === 'fixed' ? routes.map(r => r[2]) : routes.filter(r => r[2] === fixed).map(r => r[0]));
+      if (values.size === 1) {
+        appendMember(body,role,title,names.get(current) ?? displayKey(current));
+        continue;
+      }
+      const row = node('label',null,'io-role io-'+role), select = node('select');
+      row.append(node('span',title),select);
+      select.id = `motion-${spec.key}-${role}`;
+      select.setAttribute('aria-label',two ? (spec.key === 'io_scheme2' ? 'Stage 2' : 'Stage 1')+' '+title : title);
+      for (const value of values) {
+        const option = node('option',names.get(value) ?? displayKey(value));
+        option.value = value; select.append(option);
+      }
+      select.value = current; select.disabled = busy || schemaPending;
+      select.addEventListener('change',() => {
+        const held = role === 'fixed' ? select.value : fixed;
+        const driver = role === 'input' ? select.value : held === source ? fixed : source;
+        const next = routes.find(([input,,locked]) => locked === held && input === driver);
+        if (next) changeOption(spec.key,next.join('_'));
+      });
+      body.append(row);
+    }
+    appendMember(body,'output','Output',names.get(target) ?? displayKey(target));
+    if (two && currentValid()) {
+      const result = design.analysis.kinematics.stage_results[spec.key === 'io_scheme2' ? 1 : 0];
+      body.append(node('p',`Ratio ${signed(result.signed_ratio,4)} : 1 · output ${automaticText(result.rates_rpm[result.output])} rpm`,'drive-stage-result'));
+    }
   }
-  body.classList.add('multi-member-drive');
-  const names = {};
-  for (const choice of spec.choices) {
-    const members = choice.value.split('_'), captions = choice.label.split(/ → | · /);
-    if (captions.length === 3) members.forEach((member,i) => names[member] = i === 2 ? captions[i].replace(/ fixed$/,'') : captions[i]);
+  if (stage) {
+    body.append(node('p',`Input: ${signed(stage.input_rpm,6)} rpm\nOutput: ${signed(stage.output_rpm,6)} rpm`,'drive-stage-result'));
   }
-  const [source,target,fixed] = active.split('_');
-  if (spec.key === 'io_scheme2' || doc.family === 'planetary' && ['two_stage','two_stage_double'].includes(doc.draft.options.variant)) body.append(node('h3',spec.key === 'io_scheme2' ? 'Stage 2' : 'Stage 1'));
-  for (const [role,title,current] of [['input','Input',source],['output','Output',target]]) {
-    const row = node('label',null,'io-role io-'+role), select = node('select'); row.append(node('span',title),select);
-    select.id=`motion-${spec.key}-${role}`;
-    select.setAttribute('aria-label',`${spec.key==='io_scheme2'?'Stage 2':'Stage 1'} ${title}`);
-    const values = [...new Set(spec.choices.filter(choice => role === 'input' || choice.value.split('_')[0] === source).map(choice => choice.value.split('_')[role === 'input' ? 0 : 1]))];
-    for (const value of values) { const option = node('option',names[value] ?? displayKey(value)); option.value = value; select.append(option); }
-    select.value = current; select.disabled = busy || schemaPending || role === 'input' && doc.family === 'cycloidal' && doc.draft.options.eccentric_design === 'fdm_bolted';
-    select.addEventListener('change',() => {
-      const candidates = spec.choices.filter(choice => choice.value.split('_')[role === 'input' ? 0 : 1] === select.value);
-      const next = candidates.find(choice => choice.value.split('_')[role === 'input' ? 1 : 0] === (role === 'input' ? target : source)) ?? candidates[0];
-      if (next) changeOption(spec.key,next.value);
-    }); body.append(row);
+  if (spec.choices.length > 1 && active !== spec.default) {
+    const reset = node('button','Reset arrangement','flat drive-reset');
+    reset.disabled = busy || schemaPending;
+    reset.addEventListener('click',() => changeOption(spec.key,spec.default));
+    body.append(reset);
   }
-  const fixedRow = node('div',null,'io-role io-fixed'); fixedRow.append(node('span','Fixed to frame'),node('strong',names[fixed] ?? displayKey(fixed))); body.append(fixedRow);
-  const swap = node('button','Swap input and output','flat io-swap'); swap.disabled = busy || schemaPending || doc.family === 'cycloidal' && doc.draft.options.eccentric_design === 'fdm_bolted';
-  swap.addEventListener('click',() => changeOption(spec.key,[target,source,fixed].join('_'))); body.append(swap);
-  const result = design?.analysis.kinematics?.stage_results?.[spec.key === 'io_scheme2' ? 1 : 0];
-  if (result && currentValid()) body.append(node('p',`Ratio ${signed(result.signed_ratio,4)} : 1 · output ${automaticText(result.rates_rpm[result.output])} rpm`,'drive-stage-result'));
-  const reset = node('button','Reset default arrangement','flat'); reset.addEventListener('click',() => changeOption(spec.key,spec.default)); body.append(reset);
   if (spec.help) bindParameterHelp(body,spec,body.querySelector('input,select,button') ?? body);
   return body;
 }
@@ -1312,6 +1867,7 @@ function setDockPanel(key,body,{title = key, origin = 'open-tools-panel'} = {}) 
   return $('inspection-panel');
 }
 function openTool(key) {
+  if (key === 'search' && $('find-combinations').disabled) return;
   dockOrigin = 'open-tools-panel';
   closeParameterHelp();
   if (key === 'components') return chooseInspection('components');
@@ -1399,38 +1955,52 @@ function renderMetrics() {
   const warning = warnings.length ? 'Geometry warning: '+warnings[0]+' See the calculation report.' : '';
   if ($('warning-text').textContent !== warning) $('warning-text').textContent = warning;
   if (!design) return;
-  const a = design.analysis, v = design.values; let items;
+  const child=design.stages && !assembly && design.analysis.stage_parameters[doc.active];
+  const row=child && design.analysis.kinematics.stage_results[doc.active];
+  const {family,values:v}=child || design;
+  const a=child ? {...child.summary,signed_ratio:row.signed_ratio,input:{rpm:row.input_rpm},output:{rpm:row.output_rpm}} : design.analysis;
+  let items;
   // Presentation mirrors result_controls.items; all values come from the engine.
-  if (design.family === 'differential') {
+  if (family === 'differential') {
     const q = a.kinematics.rates_rpm;
     items = v.configuration === 'classic' ? [
       ['Carrier input',signed(q.carrier,3),'rpm',`Prescribed B−A: ${signed(v.output_difference_rpm)} rpm`],
       ['Side output A',signed(q.side_a,3),'rpm','About world +X'],['Side output B',signed(q.side_b,3),'rpm','About world +X']
     ] : [['Carrier tilt',signed(q.carrier,3),'rpm','About the common input axis'],['Output spin',signed(q.output_spin,3),'rpm','Relative to the moving carrier'],['Input speeds A / B',`${signed(q.input_a)} / ${signed(q.input_b)}`,'rpm','Both signs measured about world +X']];
-  } else if (design.family === 'rack') {
+  } else if (family === 'rack') {
     items = [['Travel per revolution',automaticText(a.rack.travel_per_revolution_mm),'mm/rev','Pinion rotation → rack translation'],['Linear speed',signed(a.linear_output.velocity_mm_s,6),'mm/s','Along world +X'],['Working stroke',`±${automaticText(a.rack.travel_limits_mm[1])}`,'mm','Preview stops at the travel limit']];
   } else if (a.signed_ratio == null) {
     items = [['Pitch diameter',(2*a.gear.pitch_radius).toFixed(3),'mm','Reference pitch circle'],['Tooth count',String(v.teeth),'',`Normal module ${automaticText(v.module)} mm`],['Face width',automaticText(v.width),'mm','Axial gear width']];
   } else {
     const [ratioValue, ratioUnit] = ratioParts(a.signed_ratio);
     items = [['Effective ratio',ratioValue,ratioUnit,a.signed_ratio > 0 ? 'Same rotation direction' : 'Opposite rotation direction'],['Output speed',a.output.rpm.toFixed(2),'rpm',`At ${automaticText(a.input.rpm)} rpm input`]];
-    const housing = design.metrics.join(' · ').match(/housing (?:diameter |Ø )([0-9.]+) mm/i);
-    if (design.family === 'bevel') {
-      items[0][3] = 'Signs about pinion +X and wheel +Z';
+    const housing = (child ? child.summary.metrics : design.metrics).join(' · ').match(/housing (?:diameter |Ø )([0-9.]+) mm/i);
+    if(design.stages){
+      const rpm=a.output.rpm;
+      items[0]=[child?'Local ratio':'Total ratio',ratioValue,ratioUnit,'Signs about local shaft axes'];
+      const speed=!rpm||Math.abs(rpm)>=.005&&Math.abs(rpm)<1e7 ? rpm.toFixed(2) : rpm.toExponential(2);
+      items[1]=[child?'Local output speed':'Total output speed',(rpm>=0?'+':'')+speed,'rpm',`At ${signed(a.input.rpm,6)} rpm input`];
+    }
+    if(family==='stage_chain'){
+      items.push(['Stages',String(design.stages.length),'','From input to output']);
+    } else if (family === 'bevel') {
+      if(!child)items[0][3] = 'Signs about pinion +X and wheel +Z';
       items.push(['Pitch cone angles',`${a.bevel_pair.pinion_pitch_angle_deg.toFixed(3)} / ${a.bevel_pair.wheel_pitch_angle_deg.toFixed(3)}`,'°','Shaft angle 90°']);
     }
-    else if (design.family === 'face') {
-      items[0][3] = 'Signs about pinion +X and face wheel +Z';
-      items.push(v.offset ? ['Shaft offset',`${v.offset > 0 ? '+' : ''}${automaticText(v.offset)}`,'mm','Skew axes · directions 90°'] : ['Tooth-band width',automaticText(v.width),'mm','Along pinion shaft · shaft angle 90°']);
+    else if (family === 'face') {
+      if(!child)items[0][3] = 'Signs about pinion +X and face wheel +Z';
+      items.push(v.offset ? ['Shaft offset',`${v.offset > 0 ? '+' : ''}${automaticText(v.offset)}`,'mm',child?'90° shaft directions · offset along local Y':'Skew axes · directions 90°'] : ['Tooth-band width',automaticText(v.width),'mm','Along pinion shaft · shaft angle 90°']);
     }
-    else if (design.family === 'hypoid') {
-      items[0][3] = 'Signs about offset pinion +X and wheel +Z';
-      items.push(['Shaft offset',signed(v.offset),'mm','90° shaft directions · offset along world Y']);
+    else if (family === 'hypoid') {
+      if(!child)items[0][3] = 'Signs about offset pinion +X and wheel +Z';
+      items.push(['Shaft offset',signed(v.offset),'mm',child?'90° shaft directions · offset along local Y':'90° shaft directions · offset along world Y']);
     }
-    else if (design.family === 'cycloidal') items.push(['Ring carrier diameter',a.ring_rollers.carrier_diameter_mm.toFixed(3),'mm','']);
+    else if (family === 'planetary' && v.variant === 'mixed') items.push(['Stages',String(v.stage_count),'','From input to output']);
+    else if (family === 'cycloidal') items.push(['Ring carrier diameter',a.ring_rollers.carrier_diameter_mm.toFixed(3),'mm','']);
     else if (housing) items.push(['Housing diameter',housing[1],'mm','Nominal housing envelope']);
     else if (a.parallel_train) items.push(['Stage distances',a.meshes.map(q => automaticText(q.center_distance_mm)).join(' / '),'mm',a.meshes.map((q,i) => `Stage ${i+1}`).join(' / ')]);
-    else if (a.center_distance_mm != null || a.meshes?.length) items.push(['Centre distance',(a.center_distance_mm ?? a.meshes[0].center_distance_mm).toFixed(3),'mm','Axis spacing']);
+    else if (a.center_distance_mm != null || a.meshes?.[0]?.center_distance_mm != null) items.push(['Centre distance',(a.center_distance_mm ?? a.meshes[0].center_distance_mm).toFixed(3),'mm','Axis spacing']);
+    else if(child && v.cup_length==null)items.push(v.module!=null ? ['Module',automaticText(v.module),'mm',''] : ['Components',String(design.analysis.stage_chain.stages[doc.active].part_indices.length),'','']);
     else items.push(['Flexible body length',automaticText(v.cup_length),'mm','Prescribed flexible-body geometry']);
   }
   for (const [title,value,unit,detail] of items) {
@@ -1512,7 +2082,7 @@ function renderComponentParts(body,detailsOpen) {
   for (const part of design.parts) {
     const row = node('div',null,'component-row'+(viewer.selected.has(part.index) ? ' selected' : ''));
     const checkbox = node('input'); checkbox.type = 'checkbox'; checkbox.id = 'select-component-'+part.index;
-    checkbox.checked = viewer.selected.has(part.index); checkbox.setAttribute('aria-label',`Select ${part.name}`);
+    checkbox.checked = viewer.selected.has(part.index); checkbox.setAttribute('aria-label',`Select component ${part.name}`);
     checkbox.addEventListener('change',() => {
       const selection = new Set(viewer.selected);
       if (checkbox.checked) selection.add(part.index); else selection.delete(part.index);
@@ -1520,10 +2090,12 @@ function renderComponentParts(body,detailsOpen) {
     });
     const visible = !viewer.hidden.has(part.index), eye = node('button',visible ? '◉' : '○','visibility');
     eye.id = 'show-component-'+part.index;
-    eye.setAttribute('aria-pressed',String(visible)); eye.setAttribute('aria-label',`${visible ? 'Hide' : 'Show'} ${part.name}`);
+    eye.setAttribute('aria-pressed',String(visible));
+    eye.setAttribute('aria-label',visible ? `Hide component ${part.name}` : `Show component ${part.name}`);
     eye.title = viewer.isVisible(part) ? 'Visible' : 'Hidden by component or support/housing filter';
     eye.addEventListener('click',() => { viewer.setVisibility(part.index,!visible); renderInspection(); refreshToothDetail(); });
-    const name = node('span',String(part.index+1).padStart(3,'0')+' · '+(part.title ?? part.name.replaceAll('_',' ')),'component-name'); name.title = part.name;
+    const name = node('span',String(part.index+1).padStart(3,'0')+' · '+(part.title ?? part.name.replaceAll('_',' ')),'component-name');
+    name.title = part.name; name.dataset.noI18nTitle = '';
     row.append(checkbox,eye,name,node('span',displayKey(part.role),'component-role')); list.append(row);
   }
   body.append(list);
@@ -1539,7 +2111,8 @@ function renderComponentParts(body,detailsOpen) {
     for (const [label,point] of [['Minimum',minimum],['Maximum',maximum]]) {
       limits.append(node('dt',label),node('dd',xyz(point)+' mm'));
     }
-    description.append(node('strong',part.title ?? part.name),node('div',part.name),node('div',displayKey(part.role)),
+    const identifier = node('div',part.name); identifier.dataset.noI18n = '';
+    description.append(node('strong',part.title ?? part.name),identifier,node('div',displayKey(part.role)),
       limits,node('div',xyz(maximum.map((value,i) => value-minimum[i]))+' mm'));
     if (part.bom_code) description.append(node('div','BOM · '+part.bom_code));
     descriptions.append(description);
@@ -1547,7 +2120,9 @@ function renderComponentParts(body,detailsOpen) {
   details.append(indices.length ? descriptions : node('p','No current selection')); body.append(details);
   const exports = node('div',null,'component-exports');
   exports.id = 'component-exports';
-  exports.append(node('p',`Export ${indices.length} selected components · nominal pose · includes hidden selections`));
+  exports.append(node('p',indices.length === 1
+    ? 'Export 1 selected component · nominal pose · includes hidden selections'
+    : `Export ${indices.length} selected components · nominal pose · includes hidden selections`));
   const formats = node('div',null,'tool-actions');
   for (const [format,title] of [['step','STEP'],['stl','STL'],['profiles','DXF / SVG'],['package','Package']]) {
     const button = node('button',title);
@@ -1572,7 +2147,7 @@ function renderInspection() {
   const panel = $('inspection-panel');
   const total = design?.parts.length ?? 0, purchases = design?.purchase_count ?? 0;
   const count = $('component-count');
-  count.textContent = `${total} components`;
+  count.textContent = total === 1 ? '1 component' : `${total} components`;
   if (purchases) count.append(document.createTextNode(` · ${purchases} to purchase`));
   if (activeTool !== 'components' && activeTool !== 'tools') return;
   if (inspection === 'components' && design) {
@@ -1643,9 +2218,21 @@ function dialog(title, body, actions = [{label:'Close',value:null}], {dismiss = 
   });
 }
 function applyPreferences() {
+  entrance?.finish();
   document.documentElement.style.setProperty('--text-scale',String(preferences.text_scale));
+  document.documentElement.classList.toggle('enlarged-text',preferences.text_scale > 1);
   document.documentElement.dataset.theme = preferences.theme;
+  document.documentElement.dataset.preset = preferences.theme_customizations.active[preferences.theme];
+  applyAnimations();
+  viewer.workspacePlane = true;
+  paintTrack($('phase-range'));
+  paintTrack($('rpm-slider'));
   const colors=themePalette(preferences.theme,preferences.theme_customizations),view=viewPalette(preferences.theme,preferences.theme_customizations);
+  viewer.finishMatrix = finishMatrix(colors,view);
+  const rows = viewer.finishMatrix.flatMap(row=>[...row,0,0]);
+  $('catalog-matrix').setAttribute('values',[...rows,0,0,0,1,0].join(' '));
+  document.documentElement.style.setProperty('--selected-ink',accentInk(colors.accent,colors.selected));
+  document.documentElement.style.setProperty('--major-grid-ink',lightView(view)?'black':'white');
   for(const [key,value]of Object.entries(colors))document.documentElement.style.setProperty('--rl-'+key.replaceAll('_','-'),value);
   for(const [name,key]of Object.entries({background:'window',entry:'input',text:'text',muted:'muted',line:'line',accent:'accent',error:'error',button:'surface','button-hover':'hover'}))document.documentElement.style.setProperty('--'+name,colors[key]);
   for(const[key,value]of Object.entries(view))document.documentElement.style.setProperty('--view-'+key,`rgb(${value.map(x=>x*255).join(' ')})`);
@@ -1680,7 +2267,7 @@ function initSettings() {
       if(!isCurrent(token))throw new DOMException('The document changed.','AbortError');
       if(!currentValid())throw Error(previewError || $('status-text').textContent);
     }});
-  shortcuts=new ShortcutController({preferences,blocked:()=>$('app-dialog').open||settingsUI.modal.open||viewer.captureBusy,
+  shortcuts=new ShortcutController({preferences,blocked:()=>$('stage-manager').open||$('model-catalog').open||$('app-dialog').open||settingsUI.modal.open||viewer.captureBusy,
     viewport:target=>target===$('model-canvas'),changed:()=>changePreference('keyboard_shortcuts',preferences.keyboard_shortcuts),
     run:command=>{
       if(command==='view-fit'){fitModel();return;}
@@ -1749,36 +2336,59 @@ async function protectChanges() {
   if (choice === 'save') return await saveProject();
   return choice === 'discard';
 }
+function recentProject(result) {
+  const source=result.stages?{format:CHAIN_FORMAT,stages:clone(result.stages)}:
+    {format:catalog.project_format,family:result.family,parameters:clone(result.values)};
+  if(doc.state.component_sheets)source.component_sheets=clone(doc.state.component_sheets);
+  if(Object.keys(result.quality??{}).length)source.quality=clone(result.quality);
+  return source;
+}
 function projectCheck(project) {
+  if(project?.format===CHAIN_FORMAT && Array.isArray(project.stages) && !Object.hasOwn(project,'selected_export'))return;
   if (!project || project.format !== 'solidcraft-riduttori/1' || Object.hasOwn(project,'selected_export') || !catalog.families.some(f => f.key === project.family) || !project.parameters || typeof project.parameters !== 'object' || Array.isArray(project.parameters)) throw Error('Choose a complete RatioLab project JSON file. Selected-export snapshots cannot replace a complete project.');
 }
-async function openProject(project, name) {
+async function openProject(project, name, raw=null) {
   if (!catalog || busy || actionConfirmation) return false;
   try { projectCheck(project); } catch (error) { await dialog('Project could not be opened',error.message); return false; }
   if (!await protectChanges()) return false;
   const retained = {design,validToken,sourceParameters,rateEditing,rateSource,playing};
-  const transactional = project.family === 'wolfrom' || design?.family === 'wolfrom';
+  const transactional = !!doc.stages || project.format===CHAIN_FORMAT || project.family === 'wolfrom' || design?.family === 'wolfrom';
   const token = currentToken(); clearTimeout(generationTimer); invalidate('Opening project…'); busy = true; renderFields(); updateActions();
   const serial = ++operationSerial;
   try {
     if (!transactional) sourceParameters = null;
-    const result = await engine.request('import_project',{project});
+    const result = await engine.request('import_project',project.format===CHAIN_FORMAT && raw!==null ? raw : {project});
     if (!isCurrent(token) || serial !== operationSerial) return false;
-    const nextSchema = await engine.request('schema',{family:result.family,parameters:result.values});
+    const nextSchema = result.stages ? stageSchema(result,0) : await engine.request('schema',{family:result.family,parameters:result.values});
     if (!isCurrent(token) || serial !== operationSerial) return false;
-    startup = true; schema = nextSchema; doc.replace(result.family,schema,result.values,name,{quality:result.quality,component_sheets:result.component_sheets}); previousRevision = doc.revision; initialClean = false; startup = false;
-    rateEditing = false; rateSource = null; nominalFrame = null; viewer.supports = result.family === 'differential'; viewer.housing = false; viewer.setDesign(result,{fit:true}); design = result; lastFamily = result.family; phase = 0; validToken = currentToken(); rememberSourceParameters();
-    viewer.supports = result.family === 'differential'; viewer.housing = false; $('show-supports').checked = viewer.supports; $('show-housing').checked = false;
+    startup = true; schema = nextSchema;assembly=false;
+    if(result.stages){doc.name=name;doc.acceptStages(result,result.stage_schemas,0,[],{opening:true});}
+    else doc.replace(result.family,schema,result.values,name,{quality:result.quality,component_sheets:result.component_sheets});
+    openedDocumentIdentity = doc.identity;
+    previousRevision = doc.revision; initialClean = false; startup = false;
+    rateEditing = false; rateSource = null; nominalFrame = null; syncModelVisibility(true);
+    viewer.setStageView?.(0,true,false,false);
+    viewer.setDesign(result,{fit:true}); design = result;stageControls();if(result.stages)stageView(true); lastFamily = result.family; phase = 0; validToken = currentToken(); rememberSourceParameters();
     busy = false; schemaPending = false; updateFamilyHeader(); renderFields(); renderMetrics(); renderInspection(); updateActions();
     $('stage-message').hidden = true; $('stale-banner').hidden = true; $('motion-summary').textContent = result.motion.message;
     updateNoticeCounter();
     $('model-meta').textContent = `${result.triangle_count.toLocaleString()} triangles · preview mesh · mm`;
-    doc.markSaved(); storage.remember(name,{format:catalog.project_format,family:result.family,parameters:clone(result.values),...(doc.state.component_sheets ? {component_sheets:clone(doc.state.component_sheets)} : {}),...(result.quality && Object.keys(result.quality).length ? {quality:clone(result.quality)} : {})}); status(`Opened ${name}${result.migrated_worm_drive ? ' · Worm input restored' : ''}${result.ignored_parameters?.length ? ` · ignored ${result.ignored_parameters.length} obsolete or unknown settings` : ''}`); events.dispatchEvent(new CustomEvent('design',{detail:{design,token:currentToken()}})); if (await requestPose(0)) nominalFrame = clone(viewer.frame); return true;
+    doc.markSaved(); storage.remember(name,recentProject(result));
+    // A filename can itself contain the exact text of an import notice.
+    const filename = node('span',name), line = $('status-text');
+    filename.dataset.noI18n = '';
+    status('Opened');
+    line.append(' ',filename);
+    if (result.migrated_worm_drive) line.append(' · Worm input restored');
+    if (result.ignored_parameters?.length) line.append(` · ignored ${result.ignored_parameters.length} obsolete or unknown settings`);
+    events.dispatchEvent(new CustomEvent('design',{detail:{design,token:currentToken()}}));
+    if (await requestPose(0)) nominalFrame = clone(viewer.frame);
+    return true;
   } catch (error) {
     if (serial !== operationSerial || !isCurrent(token)) return false;
     busy = false; schemaPending = false; handleFatal(error);
     let keptSource = false;
-    if (transactional && retained.design && !fatal && error.name !== 'AbortError') {
+    if (transactional && retained.design && retained.sourceParameters?.epoch===engine.epoch && !fatal && error.name !== 'AbortError') {
       // Verify that the worker retained this exact source lease. A successful
       // import followed by a schema/transport failure must use the rebuild path.
       try {
@@ -1802,13 +2412,13 @@ async function newDocument() {
   if (!catalog || busy || actionConfirmation || !await protectChanges()) return;
   clearTimeout(generationTimer); invalidate('Starting a new design…');
   startup = true; schema = catalog.families.find(f => f.key === 'parallel'); doc.replace(schema.key,schema); previousRevision = doc.revision; initialClean = true; startup = false;
-  viewer.clear(); design = null; phase = 0; schemaPending = false; updateFamilyHeader(); renderFields(); renderInspection(); renderMetrics(); if (!recovery) storage.clearRecovery();
+  viewer.clear(); design = null; phase = 0; schemaPending = false; stageControls();updateFamilyHeader(); renderFields(); renderInspection(); renderMetrics(); if (!recovery) storage.clearRecovery();
   if (await refreshSchema()) scheduleGeneration(0);
 }
 function documentActionReady() {
   if (analysisActive || actionConfirmation || busy || fatal || generationRunning || schemaPending) return false;
   if (currentValid()) return true;
-  return !!design && rateEditing && rateSource === design && !!schema && !Object.keys(doc.values(schema,linkedFields()).errors).length;
+  return !!design && rateEditing && rateSource === design && !!schema && !Object.keys(modelValues().errors).length;
 }
 function documentSnapshotMatches({token,current,operation}) {
   return isCurrent(token) && design === current && operationSerial === operation && !!validToken && isCurrent(validToken) &&
@@ -1831,14 +2441,14 @@ async function saveProject({saveAs = false} = {}) {
   try {
     const result = await engine.request('export',{design_id:current.design_id,kind:'project',component_sheets:doc.state.component_sheets || {}});
     if (!documentSnapshotMatches(snapshot)) return false;
-    let name = doc.name === 'Untitled design' ? `${doc.family}.config.json` : doc.name.endsWith('.json') ? doc.name : doc.name+'.config.json';
+    let name = hasDefaultDocumentName() ? `${doc.family}.config.json` : doc.name.endsWith('.json') ? doc.name : doc.name+'.config.json';
     if (saveAs) {
       const body = node('label',null,'dialog-field'), input = node('input'); input.type = 'text'; input.value = name; body.append(node('span','Project filename'),input);
       if (await dialog('Save project as',body,[{label:'Cancel',value:null},{label:'Save',value:'save',primary:true}]) !== 'save' || !documentSnapshotMatches(snapshot)) return false;
       name = input.value.trim(); if (!name) return false; if (!name.endsWith('.json')) name += '.config.json';
     }
     downloadBlob(new Blob([result.buffers[result.buffer]],{type:result.mime}),name);
-    const project = {format:catalog.project_format,family:current.family,parameters:clone(current.values),...(doc.state.component_sheets ? {component_sheets:clone(doc.state.component_sheets)} : {}),...(current.quality && Object.keys(current.quality).length ? {quality:clone(current.quality)} : {})};
+    const project = recentProject(current);
     doc.markSaved(name); storage.remember(name,project); status('Project download prepared · keep the file to reopen it later.'); return true;
   } catch (error) { if (isCurrent(token) && error.name !== 'AbortError') { status(error.message,'error'); handleFatal(error); } return false; }
   finally { busy = false; renderFields(); updateActions(); }
@@ -1850,12 +2460,25 @@ async function exportDialog({initialFormat = 'step',initialScope = 'all'} = {}) 
   format.id = 'export-format'; format.setAttribute('aria-label','Export format'); group.htmlFor = format.id; group.append(node('span','Export format'),format);
   for (const [key,label] of [['step','STEP · CAD solids + metadata'],['stl','STL · printable meshes + metadata'],['profiles','SVG + DXF · planar profiles'],['bom','Component list · CSV + JSON'],['report','Calculation report · TXT + JSON'],['package','Complete package · all formats + preview'],['project','Project · editable RatioLab JSON']]) { const option = node('option',label); option.value = key; format.append(option); }
   format.value = initialFormat; body.append(group);
+  const phaseOptions = node('label',null,'dialog-field'), phaseMarks = node('select');
+  phaseMarks.id = 'export-phase-markers';
+  phaseMarks.title = 'Cut shallow recesses into suitable STEP faces.';
+  phaseOptions.htmlFor = phaseMarks.id;
+  phaseOptions.append(node('span','Engrave phase markers'),phaseMarks);
+  for (const [value,label] of [['none','None'],['dimples','Dimples'],['lines','Lines'],['both','Dimples and lines']]) {
+    const option = node('option',label);
+    option.value = value;
+    phaseMarks.append(option);
+  }
+  body.append(phaseOptions);
   const selection = selectedIndices(), scopeGroup = node('label',null,'dialog-field'), scope = node('select');
   scope.id = 'export-scope'; scope.setAttribute('aria-label','Export scope'); scopeGroup.htmlFor = scope.id; scopeGroup.append(node('span','Export scope'),scope);
   for (const [key,title] of [['all','Complete assembly'],['selected','Selected components']]) { const option=node('option',title);option.value=key;scope.append(option); }
   scope.value=initialScope; body.append(scopeGroup);
   const count=node('p'), names=node('details'), nameList=node('pre',null,'document-text');
-  names.append(node('summary','Components'),nameList);nameList.dataset.noI18n='';body.append(count,names);
+  const emptySelection=node('p','Select current components in Tools → Components.');
+  nameList.dataset.noI18n='';
+  names.append(node('summary','Components'),nameList,emptySelection);body.append(count,names);
   const note=node('p','Nominal assembly coordinates · visibility does not change scope.','export-scope');body.append(note);
   const quality=node('p'), detail=node('button','Surface detail…');detail.type='button';
   detail.addEventListener('click',()=>{$('app-dialog').finish?.(null);qualityDialog();});body.append(quality,detail);
@@ -1863,10 +2486,17 @@ async function exportDialog({initialFormat = 'step',initialScope = 'all'} = {}) 
   body.append(node('p','Browser download · the browser chooses the destination.'));
   const update=()=>{
     const project=format.value==='project'; scope.disabled=project;
+    phaseOptions.hidden = format.value !== 'step';
     if(project)scope.value='all';
     const subset=scope.value==='selected', parts=design.parts.filter(p=>!subset||selection.includes(p.index));
-    count.textContent=subset?`${parts.length} selected / ${design.parts.length} components`:`All ${parts.length} components · complete assembly`;
-    nameList.textContent=parts.length?parts.map(p=>`${String(p.index+1).padStart(3,'0')} · ${p.name}`).join('\n'):'Select current components in Tools → Components.';
+    if (design.parts.length === 1) {
+      count.textContent = subset ? `${parts.length} selected / 1 component` : '1 component · complete assembly';
+    } else {
+      count.textContent = subset ? `${parts.length} selected / ${design.parts.length} components` : `All ${parts.length} components · complete assembly`;
+    }
+    nameList.textContent=parts.map(p=>`${String(p.index+1).padStart(3,'0')} · ${p.name}`).join('\n');
+    nameList.hidden=!parts.length;
+    emptySelection.hidden=!!parts.length;
     names.open=subset;
     const geometric=['step','stl','profiles','package'].includes(format.value), threshold=doc.state.quality?.export_mm;
     quality.hidden=detail.hidden=!geometric;
@@ -1880,20 +2510,27 @@ async function exportDialog({initialFormat = 'step',initialScope = 'all'} = {}) 
   const choice=await choicePromise;
   if (choice && documentSnapshotMatches(snapshot) && !busy) {
     if(scope.value==='selected'&&JSON.stringify(selection)!==JSON.stringify(selectedIndices())) { status('The selected components changed. Select current components before exporting.','error');return; }
-    await runExport(format.value,scope.value==='selected'?selection:null);
+    await runExport(format.value,scope.value==='selected'?selection:null,format.value==='step'?phaseMarks.value:'none');
   }
 }
-async function runExport(kind, indices = null) {
+async function runExport(kind, indices = null, phaseMarks = 'none') {
   if(kind==='project'&&indices!==null) { status('The project format always saves the complete source configuration.','error');return false; }
   if(indices!==null&&(!Array.isArray(indices)||!indices.length||indices.some(i=>!Number.isInteger(i)||!design?.parts.some(p=>p.index===i)))) { status('Select at least one current component.','error');return false; }
   const source=design;
   if (kind === 'project') return saveProject();
   const snapshot = await confirmDocumentAction(); if (!snapshot || busy || !documentSnapshotMatches(snapshot)) return false;
   if(indices!==null&&source!==snapshot.current) { status('The selected components changed. Select current components before exporting.','error');return false; }
-  const {token,current} = snapshot; busy = true; setPlaying(false); updateActions(); renderFields(); status(`Preparing ${kind} export…`,'warning');
+  const {token,current} = snapshot; busy = true; setPlaying(false); updateActions(); renderFields();
+  const preparing = {
+    step:'Preparing STEP export…', stl:'Preparing STL export…', profiles:'Preparing SVG + DXF export…',
+    bom:'Preparing component list export…', report:'Preparing calculation report export…',
+    package:'Preparing complete package export…',
+  };
+  status(preparing[kind],'warning');
   try {
     const payload = {design_id:current.design_id,kind,component_sheets:doc.state.component_sheets || {}};
     if (indices!==null) payload.indices = indices;
+    if (phaseMarks !== 'none') payload.phase_marks = phaseMarks;
     if (kind === 'package') {
       // Rates can add phase offsets. Preserve the generation-time construction
       // frame rather than mistaking the updated plan's phase zero for nominal.
@@ -1906,7 +2543,13 @@ async function runExport(kind, indices = null) {
     downloadBlob(new Blob([result.buffers[result.buffer]],{type:result.mime}),result.name);
     lastExport={name:result.name,files:result.files??[],components:current.parts.filter(p=>indices===null||indices.includes(p.index)).map(p=>`${p.index+1} · ${p.name}`)};
     $('last-export').hidden=false;
-    status(`${result.name} · ${(result.bytes/1024).toFixed(1)} KiB · ${indices?.length ? indices.length+' selected components' : 'complete design'} download prepared.`); return true;
+    status(indices === null ? 'Download prepared · complete design'
+      : indices.length === 1 ? 'Download prepared · 1 selected component'
+      : `Download prepared · ${indices.length} selected components`);
+    const file = node('span',` · ${result.name} · ${(result.bytes/1024).toFixed(1)} KiB`);
+    file.dataset.noI18n = '';
+    $('status-text').append(file);
+    return true;
   } catch (error) { if (isCurrent(token) && error.name !== 'AbortError') { status(error.message,'error'); handleFatal(error); } return false; }
   finally { busy = false; renderFields(); updateActions(); renderInspection(); }
 }
@@ -1929,19 +2572,22 @@ async function recentDialog() {
 }
 async function recoverDocument() {
   if (!recovery || !catalog || busy) return;
-  const body = node('div'); body.append(node('p',`${recovery.name} · ${new Date(recovery.time).toLocaleString()}`),node('p','Restore the unsaved parameter drafts from this browser. Invalid or incomplete entries remain available for correction.'));
-  const choice = await dialog('Recover an unsaved design',body,[{label:'Cancel',value:null},{label:'Dismiss',value:'dismiss'},{label:'Restore draft',value:'recover',primary:true}]);
+  const body = node('div'), info = node('p',`${recovery.name} · ${new Date(recovery.time).toLocaleString()}`);
+  if (recovery.name !== 'Untitled design') info.dataset.noI18n = '';
+  body.append(info,node('p','Restore the unsaved parameter drafts from this browser. Invalid or incomplete entries remain available for correction.'));
+  const choice = await dialog('Recover an unsaved design',body,[{label:'Cancel',value:null},{label:'Discard recovery',value:'dismiss'},{label:'Restore draft',value:'recover',primary:true}]);
   if (choice === 'dismiss') {
     recovery = null; storage.clearRecovery(); saveRecovery(); updateActions(); return;
   }
   if (choice !== 'recover') return;
-  if (!await protectChanges()) return;
+  if (!initialClean && !await protectChanges()) return;
   const savedRecovery = recovery;
   try {
-    const family = catalog.families.find(f => f.key === savedRecovery.state.family); if (!family) throw Error('The recovery uses an unsupported model.');
+    const state=savedRecovery.state;
+    const family = catalog.families.find(f => f.key === (state.stages?.[state.cursor]?.family ?? state.family)); if (!family) throw Error('The recovery uses an unsupported model.');
     clearTimeout(generationTimer); invalidate('Restoring parameter drafts…'); startup = true; schema = family;
     doc.replace(family.key,schema,{},savedRecovery.name,{recovery:savedRecovery}); previousRevision = doc.revision; initialClean = false; startup = false;
-    recovery = null; updateActions(); updateFamilyHeader();
+    recovery = null; assembly=false;stageControls();updateActions(); updateFamilyHeader();
     if (await refreshSchema()) { renderFields(); scheduleGeneration(0); }
   } catch (error) { startup = false; status('Recovery could not be restored: '+error.message,'error'); }
 }
@@ -1962,10 +2608,362 @@ async function boot({retry = false} = {}) {
   } catch (error) { startup = false; fatal = true; stageMessage('RatioLab could not start',error.message,{retry:true}); updateActions(); }
 }
 
+// A stage selection is a projection of the current document, not a revision.
+let assembly=false;
+const multipleStages=()=>doc.stages?.length>1;
+const stageCaption=()=>`Stage ${doc.active+1} of ${doc.stages.length}`;
+const currentRows=()=>doc.stages ?? [{family:doc.family,parameters:modelValues().values,angle:0}];
+function stageSchema(result,index) {
+  const form=clone(result.stage_schemas[index]);
+  const speed=form.fields.find(f=>f.key==='input_rpm');
+  if(speed)Object.assign(speed,{minimum:-100000,maximum:100000});
+  return form;
+}
+function stageControls() {
+  const multiple=multipleStages();
+  if(!multiple){assembly=false;$('stage-manager').close();}
+  $('stage-toggle').hidden=!multiple;
+  if(!assembly){$('stage-handle').hidden=$('stage-live').hidden=true;$('stage-orbit').setAttribute('hidden','');}
+  if(multiple && $('stage-manager').open)syncManager(currentValid());
+}
+const incrementError='Enter an increment greater than 0° and at most 360°.';
+function syncManager(valid) {
+  if(!multipleStages())return;
+  const analysis=valid && design.analysis;
+  const totals=valid ? [ratioParts(analysis.signed_ratio).join(''),signed(analysis.input.rpm,6)+' rpm',signed(analysis.output.rpm,6)+' rpm'] : ['—','—','—'];
+  $('stage-totals').replaceChildren(...['Total ratio','Input speed','Output speed'].map((title,i)=>{
+    const item=node('div');item.append(node('span',title),node('strong',totals[i]));return item;
+  }));
+  $('stage-numbers').replaceChildren(...doc.stages.map((row,index)=>{
+    const button=node('button'), image=node('img');image.alt='';image.src=catalogImage(row.family);
+    const ratio=valid ? ratioParts(analysis.kinematics.stage_results[index].signed_ratio).join('') : '—';
+    button.append(node('span',`Stage ${index+1}`),image,node('span',catalog.families.find(f=>f.key===row.family).label),node('strong',ratio));
+    button.setAttribute('aria-pressed',String(index===doc.active));button.disabled=!valid;
+    button.onclick=()=>{selectStage(index,assembly);$('stage-numbers').children[index]?.focus({preventScroll:true});};
+    return button;
+  }));
+  for(const id of ['stage-replace','stage-arrange','stage-angle','stage-apply','stage-detail','stage-assembly'])$(id).disabled=!valid;
+  $('stage-add').disabled=!valid||doc.stages.length>=catalog.max_stages;
+  $('stage-remove').disabled=busy||generationRunning||schemaPending||ratePending||analysisActive;
+  $('stage-previous').disabled=!valid||!doc.active;
+  $('stage-next').disabled=!valid||doc.active===doc.stages.length-1;
+  const input=$('stage-angle'),source=JSON.stringify([doc.active,doc.stages[doc.active].angle]);
+  if(!$('stage-manager').open || source!==input.dataset.source){
+    input.dataset.source=source;
+    input.value=doc.stages[doc.active].angle;
+    input.removeAttribute('aria-invalid');
+    input.setCustomValidity('');
+  }
+  $('stage-hint').textContent=!valid?'Correct the current model before editing stages.':
+    input.validationMessage || ($('stage-increment').hasAttribute('aria-invalid')?incrementError:'');
+}
+function stageView(fit=false) {
+  viewer.setStageView(doc.active,assembly,$('stage-previous').checked,$('stage-next').checked);
+  if(fit){viewer.updateFraming();viewer.zoom=1;viewer.panOffset=[0,0,0];}
+  viewer.render();
+}
+function selectStage(index,overview) {
+  if(!multipleStages()||!currentValid()||analysisActive||viewer.captureBusy)return;
+  closeToothDetail(false);viewer.selected.clear();viewer.setMeasurementPoints([]);
+  const fit=!(overview && assembly);
+  doc.selectStage(index);assembly=overview;schema=stageSchema(design,index);
+  ++operationSerial;clearFieldCorrection();
+  updateFamilyHeader();renderFields();stageControls();stageView(fit);
+  rememberSourceParameters();renderMetrics();renderInspection();updateActions();saveRecovery();
+}
+function installStageControls() {
+  const manager=$('stage-manager'),input=$('stage-angle'),handle=$('stage-handle'),orbit=$('stage-orbit');
+  const increment=$('stage-increment'),snap=$('stage-snap'),live=$('stage-live');
+  function openManager(angle=false){
+    if(!multipleStages()||viewer.captureBusy||drag)return;
+    increment.removeAttribute('aria-invalid');
+    syncManager(currentValid()&&!analysisActive);
+    increment.value=preferences.stage_increment;snap.checked=preferences.stage_snap;
+    manager.showModal();manager.querySelector('.stage-content').scrollTop=0;
+    if(angle){input.focus();input.select();}
+  }
+  $('stage-toggle').onclick=()=>openManager();
+  $('stage-close').onclick=()=>manager.close();
+  $('stage-remove').onclick=()=>composer.remove();
+  for(const [id,overview] of [['stage-detail',false],['stage-assembly',true]])$(id).onclick=()=>{
+    if(currentValid()){selectStage(doc.active,overview);manager.close();}
+  };
+  for(const id of ['stage-previous','stage-next'])$(id).onchange=()=>stageView();
+  function setIncrement(text){
+    const step=stageIncrement(text);
+    if(!step){increment.setAttribute('aria-invalid','true');$('stage-hint').textContent=incrementError;return;}
+    increment.removeAttribute('aria-invalid');
+    increment.value=step;$('stage-hint').textContent=input.validationMessage;
+    changePreference('stage_increment',step);
+  }
+  snap.onchange=()=>changePreference('stage_snap',snap.checked);
+  for(const step of [1,5,10,15,30,45,90]){
+    const button=node('button',step+'°');button.onclick=()=>setIncrement(step);$('stage-presets').append(button);
+  }
+  $('stage-set').onclick=()=>setIncrement(increment.value);
+  increment.onkeydown=e=>{if(e.key==='Enter')setIncrement(increment.value);};
+  $('stage-apply').onclick=()=>applyAngle(input.value);
+  input.onkeydown=e=>{if(e.key==='Enter')applyAngle(input.value);};
+  viewer.addEventListener('surfaceclick',e=>{
+    if(!assembly||!currentValid()||e.detail.add||$('pick-mode').value==='measure'||!$('tool-dock').hidden||viewer.toothDetail)return;
+    const index=viewer.pickComponent(e.detail.clientX,e.detail.clientY);
+    if(index>=0){e.stopImmediatePropagation();selectStage(design.analysis.stage_chain.part_to_stage[index],false);}
+  });
+  let drag=null,plane=null,previewErrorShown=false;
+  const currentDrag=session=>drag===session && currentValid() && isCurrent(session.token) &&
+    assembly && !analysisActive && session.index===doc.active && session.design===design &&
+    session.designId===design.design_id && session.epoch===engine.epoch;
+  function cancel(){
+    if(!drag)return;
+    drag=null;live.hidden=true;viewer.stagePreview=null;viewer.render();
+  }
+  // One solve in flight and one replaceable target. Never apply a result to
+  // another drag, document revision, worker lease or assembly selection.
+  async function solve(session){
+    session.running=true;
+    while(currentDrag(session) && session.pending){
+      const request=session.pending;
+      session.pending=null;
+      let packet;
+      try{
+        packet=await engine.request('stage_preview',{design_id:session.designId,
+          index:session.index,angle:request.placement.text});
+        if(!currentDrag(session) || session.pending)continue;
+        if(!Array.isArray(packet?.matrices) || packet.matrices.length!==design.parts.length ||
+           !packet.matrices.every(m=>Array.isArray(m) && m.length===16 && m.every(Number.isFinite)) ||
+           !Array.isArray(packet.stretches) || !packet.stretches.every(s=>Number.isInteger(s.index) &&
+             design.parts[s.index] && s.span>0 && Number.isFinite(s.span) && Number.isFinite(s.delta) &&
+             [s.origin,s.direction].every(v=>Array.isArray(v) && v.length===3 && v.every(Number.isFinite))))
+          throw Error('3D preview unavailable');
+      }catch(error){
+        if(!currentDrag(session) || session.pending)continue;
+        viewer.stagePreview=null;
+        session.placement=null;session.snapped=false;
+        previewErrorShown=true;status(error.message,'error');viewer.render();
+        continue;
+      }
+      if(previewErrorShown){status('Geometry generated');previewErrorShown=false;}
+      session.placement=request.placement;session.snapped=request.snapped;
+      viewer.stagePreview=packet;
+      viewer.render();
+    }
+    session.running=false;
+    if(drag===session && !currentDrag(session))cancel();
+  }
+  viewer.drawStageHandle=(width,height)=>{
+    if(drag && !currentDrag(drag))cancel();
+    if(!assembly && !drag)return;
+    const row=assembly && currentValid() && !analysisActive && !viewer.section && !viewer.explosion && !viewer.hidden.size &&
+      !viewer.toothDetail && $('pick-mode').value!=='measure' && design.analysis.stage_chain?.stages[doc.active];
+    plane=row && viewer.stageOrbit(row,width,height);
+    handle.hidden=!plane;orbit.toggleAttribute('hidden',!plane);
+    if(!plane){live.hidden=true;cancel();return;}
+    const {a,b,c,d}=plane,delta=(drag?.placement?.delta??0)*Math.PI/180;
+    let {x,y}=plane;
+    // Display the translated orbit, but resolve pointer deltas on the original
+    // plane so a change in link lengths cannot feed back into the drag angle.
+    if(viewer.stagePreview){
+      const m=viewer.stagePreview.matrices[row.part_indices[0]],p=plane.origin;
+      [x,y]=viewer.projectPoint(p.map((_,i)=>m[i]*p[0]+m[4+i]*p[1]+m[8+i]*p[2]+m[12+i]),width,height);
+    }
+    orbit.firstElementChild.setAttribute('transform',`matrix(${a} ${b} ${c} ${d} ${x} ${y})`);
+    const point=t=>[a*Math.cos(t)+c*Math.sin(t),b*Math.cos(t)+d*Math.sin(t)];
+    const [dx,dy]=point(delta),hx=x+dx,hy=y+dy;
+    handle.style.left=`${hx}px`;handle.style.top=`${hy}px`;
+    const step=preferences.stage_increment, original=design.stage_angles[doc.active];
+    const ticks=preferences.stage_snap ? stagePlacement(original,drag?.offset??0,step).ticks : [];
+    $('stage-ticks').setAttribute('d',ticks.map(mark=>{
+      const [u,v]=point(mark*Math.PI/180),k=6/Math.max(1,Math.hypot(u,v));
+      return `M${x+u} ${y+v}l${k*u} ${k*v}`;
+    }).join(''));
+    const mark=$('stage-mark');mark.toggleAttribute('hidden',!drag?.snapped);
+    mark.setAttribute('cx',hx);mark.setAttribute('cy',hy);
+    live.hidden=!drag?.placement;
+    if(!live.hidden){
+      live.textContent=drag.placement.text+'°';
+      live.style.left=`${Math.max(0,Math.min(width-live.offsetWidth,hx+18))}px`;
+      live.style.top=`${Math.max(0,Math.min(height-live.offsetHeight,hy-34))}px`;
+    }
+  };
+  handle.onpointerdown=e=>{
+    if(!plane||drag||e.button!==0||!currentValid())return;
+    e.preventDefault();handle.focus({preventScroll:true});handle.setPointerCapture(e.pointerId);
+    const rect=viewer.canvas.getBoundingClientRect();
+    setPlaying(false);
+    drag={id:e.pointerId,offset:0,token:currentToken(),original:design.stage_angles[doc.active],
+      index:doc.active,design,designId:design.design_id,epoch:engine.epoch,
+      dx:plane.x+plane.a+rect.left-e.clientX,dy:plane.y+plane.b+rect.top-e.clientY};
+  };
+  handle.onpointermove=e=>{
+    if(!drag||drag.id!==e.pointerId||!plane)return;
+    const rect=viewer.canvas.getBoundingClientRect(),x=e.clientX-rect.left+drag.dx,y=e.clientY-rect.top+drag.dy;
+    if(Math.hypot(x-plane.x,y-plane.y)<1)return;
+    const raw=plane.delta(x,y)*180/Math.PI;
+    drag.offset=Number((raw+360*Math.round((drag.offset-raw)/360)).toFixed(10));
+    const snapped=preferences.stage_snap&&!e.shiftKey;
+    const placement=stagePlacement(drag.original,drag.offset,snapped?preferences.stage_increment:0);
+    if(drag.target===placement.text && drag.targetSnapped===snapped)return;
+    drag.target=placement.text;drag.targetSnapped=snapped;
+    drag.pending={placement,snapped};
+    if(!drag.running)solve(drag);
+  };
+  handle.onpointerup=async e=>{
+    if(!drag||drag.id!==e.pointerId)return;
+    if(!currentDrag(drag)||!drag.placement){cancel();return;}
+    // Detach the pointer (including lost capture and outstanding solves)
+    // but keep the last displayed geometry until setStageView replaces it.
+    const {placement}=drag,packet=viewer.stagePreview;
+    drag=null;live.hidden=true;
+    const release=()=>{
+      if(viewer.stagePreview===packet){viewer.stagePreview=null;viewer.render();}
+    };
+    events.addEventListener('invalidate',release);
+    try{await applyAngle(placement.text,release);}
+    finally{events.removeEventListener('invalidate',release);release();}
+  };
+  handle.onlostpointercapture=handle.onpointercancel=cancel;
+  handle.onkeydown=e=>{if(e.key==='Escape')cancel();else if(e.key==='Enter'||e.key===' '){e.preventDefault();openManager(true);}};
+}
+function angleError(message){
+  const input=$('stage-angle');
+  input.setCustomValidity(message);input.setAttribute('aria-invalid','true');
+  $('stage-hint').textContent=message;
+  input.focus();
+}
+function applyAngle(text,release){
+  if(!currentValid()||!multipleStages())return;
+  const angle=text.trim().replace(',','.'),row=doc.stages[doc.active];
+  if(angle.length>512 || decimalIdentity(angle)===null){angleError('Enter a decimal angle.');return;}
+  $('stage-angle').setCustomValidity('');
+  $('stage-angle').removeAttribute('aria-invalid');
+  $('stage-hint').textContent=$('stage-increment').hasAttribute('aria-invalid')?incrementError:'';
+  if(decimalIdentity(angle)===decimalIdentity(row.angle))return;
+  return commitStages([{operation:'replace',index:doc.active,stage:{...row,angle}}],doc.active,{placement:true,release});
+}
+async function stageSource(options,mapping) {
+  // Never borrow a previous document's preview (or a redo of another
+  // construction). The accepted rows survive undo, recovery and invalid text.
+  if(design && sourceParameters?.identity===doc.identity && sourceParameters.epoch===engine.epoch &&
+     JSON.stringify(design.stages)===JSON.stringify(doc.stages)) {
+    Object.assign(options,{design_id:design.design_id,stage_remap:mapping});
+  } else if(doc.state.component_sheets){
+    const source=await engine.request(doc.stages?'stage_generate':'generate',doc.stages ?
+      {...options,stages:doc.stages} : {...options,family:doc.family,parameters:modelValues().values});
+    Object.assign(options,{design_id:source.design_id,stage_remap:mapping});
+  }
+}
+async function commitStages(steps,active,{placement=false,reset=false,release}={}) {
+  if(!steps.length||busy||analysisActive||generationRunning||schemaPending||ratePending)return;
+  if(!currentValid()&&!reset&&steps[0].operation!=='remove')return;
+  // Removing/resetting a bad local construction must not discard a failed
+  // global speed edit, including an incomplete entry restored from recovery.
+  const parsed=doc.stages && modelValues();
+  if(parsed && (rateEditing || parsed.errors.input_rpm)){
+    setPreviewError('Complete the input speed. Export is blocked.');
+    $('motion-rpm').focus();return;
+  }
+  const token=currentToken(),serial=operationSerial,epoch=engine.epoch;
+  const current=()=>isCurrent(token)&&serial===operationSerial&&epoch===engine.epoch;
+  clearTimeout(generationTimer);busy=true;setPlaying(false);updateActions();$('parameters').inert=true;
+  let stages=parsed ? doc.stageValues(parsed.values,{includeDraft:false}) : currentRows();
+  let mapping=stages.map((_,i)=>i),changed=reset;
+  try {
+    for(const step of steps){
+      const edit=await engine.request('stage_edit',{stages,...step});
+      if(!current())return;
+      stages=edit.stages;changed||=edit.changed;
+      mapping=mapping.map(i=>i==null?null:edit.old_to_new[i]);
+    }
+    if(!changed)return;
+    const options={quality:doc.state.quality||{},component_sheets:doc.state.component_sheets||{}};
+    await stageSource(options,mapping);
+    if(!current())return;
+    if(placement)options.phase=phase;
+    const first=stages[0],ordinary=stages.length===1 && decimalIdentity(first.angle)==='0' && (first.parameters.input_rpm??0)>=0;
+    const nextSchema=ordinary && await engine.request('schema',{family:first.family,parameters:first.parameters});
+    if(!current())return;
+    const result=ordinary ? await engine.request('generate',{...options,family:first.family,parameters:first.parameters}) :
+      await engine.request('stage_generate',{...options,stages});
+    if(!current())return;
+    const schemas=ordinary?[nextSchema]:result.stage_schemas;
+    closeToothDetail(false);assembly=assembly && steps[0].operation==='replace';
+    startup=true;
+    if(release)events.removeEventListener('invalidate',release);
+    doc.acceptStages(result,schemas,active,mapping,{replace:!placement&&steps[0].operation==='replace'?active:-1});
+    previousRevision=doc.revision;initialClean=false;startup=false;busy=false;
+    schema=ordinary?nextSchema:stageSchema(result,active);
+    rateEditing=false;rateSource=null;errors={};clearFieldCorrection();
+    events.dispatchEvent(new CustomEvent('invalidate',{detail:{token:currentToken()}}));
+    updateFamilyHeader();await generateCurrent(result,!placement);
+  }catch(error){
+    release?.();
+    if(current()){
+      handleFatal(error);
+      if(error.name!=='AbortError'){
+        if(placement && $('stage-manager').open && !fatal)angleError(error.message);
+        else await dialog('Arrange stages',error.message);
+      }
+    }
+  }finally{
+    startup=false;busy=false;$('parameters').inert=false;updateActions();
+    if(placement && $('stage-manager').open && $('stage-angle').hasAttribute('aria-invalid'))$('stage-angle').focus();
+  }
+}
+const composer={
+  context:()=>({multiple:multipleStages(),caption:multipleStages()?`${stageCaption()} · ${familyDefinition().label}`:'',ready:currentValid()&&!analysisActive}),
+  async check(candidate){
+    let eligible=false;
+    try{
+      await engine.request('stage_check',{stages:[candidate]});eligible=true;
+      if(!currentValid()||analysisActive)return {eligible,reason:'Correct the current model before adding a stage.'};
+      if(currentRows().length>=catalog.max_stages)return {eligible,reason:'A transmission supports at most four stages.'};
+      await engine.request('stage_check',{stages:currentRows()});return {eligible};
+    }catch(error){return {eligible,reason:error.message};}
+  },
+  remove:()=>commitStages([{operation:'remove',index:doc.active}],Math.min(doc.active,doc.stages.length-2)),
+  async arrange(show,addition){
+    const rows=currentRows(),ids=rows.map((_,i)=>i),token=currentToken();
+    const plan=await show({rows:addition?[...rows,addition]:rows,adding:!!addition,active:addition?rows.length:doc.active,
+      dropStage,dialog,catalogImage,label:key=>catalog.families.find(f=>f.key===key).label});
+    if(!plan||!isCurrent(token))return;
+    const steps=[];
+    for(const [target,id] of plan.order.entries()){
+      const source=ids.indexOf(id);if(source===target)continue;
+      if(source<0)steps.push({operation:'insert',index:target,stage:addition});
+      else{steps.push({operation:'move',source,target});ids.splice(source,1);}
+      ids.splice(target,0,id);
+    }
+    await commitStages(steps,plan.active);
+  }
+};
+
+function installModelCatalog(choiceMenus) {
+  $('stage-arrange').onclick=()=>picker.arrange();
+  for(const action of ['add','replace'])$('stage-'+action).onclick=()=>picker.open(action);
+  const picker=initModelCatalog({composer,getCatalog:()=>catalog,catalogImage,onClose:()=>choiceMenus.close(),
+    getSelection:family=>doc.stages ? family===doc.family ? doc.draft.options : {} : doc.state.families[family]?.options,
+    onApply:(family,selected,eligible)=>{
+      const options=Object.fromEntries(Object.entries(selected).filter(([key])=>['variant','configuration','double_style'].includes(key)));
+      if(family.key==='double')options.double_style=options.variant;
+      if (doc.stages && (multipleStages() || eligible && family.key===doc.family)) {
+        const row=doc.stages[doc.active],same=row.family===family.key;
+        const parameters=same?clone(row.parameters):{};
+        for(const [key,value] of Object.entries(options))if(!same||doc.draft.options[key]!==value)parameters[key]=value;
+        return commitStages([{operation:'replace',index:doc.active,stage:{family:family.key,parameters,angle:row.angle}}],doc.active);
+      }
+      doc.selectModel(family.key,family,options,entries=>{
+        if(family.key==='face'&&options.variant==='double_helical'&&options.double_style==='separated'&&Number(entries.gap?.text??0)<=0){
+          const gap=Math.max(Number(entries.module?.text.replace(',','.')??2),4);
+          entries.gap={text:automaticText(gap),exact:gap,typed:false};
+        }
+      });
+    }});
+}
 function setup() {
   try { viewer = new ModelViewer($('model-canvas'),{frameExplosion:true,measurementOverlay:$('viewport-measurements')}); }
   catch (error) { stageMessage('3D preview unavailable',error.message); return; }
   applyPreferences();
+  prepareEntrance();
   initSettings();
   installParameterDivider();
   viewer.addEventListener('context',({detail}) => {
@@ -1986,21 +2984,9 @@ function setup() {
     // status thirty times per second with worker plumbing.
   }});
   doc.addEventListener('change',onDocumentChange);
-  const choiceMenus=initChoiceMenus();
-  initModelCatalog({getCatalog:()=>catalog,onClose:()=>choiceMenus.close(),
-    getSelection:family=>doc.state.families[family]?.options,
-    onApply:(family,selected)=>{
-      const options=Object.fromEntries(Object.entries(selected).filter(([key])=>['variant','configuration','double_style'].includes(key)));
-      if(family.key==='double')options.double_style=options.variant;
-      if(family.key==='parallel'&&isParallelMultistage(options.variant))Object.assign(options,{bearing_mode:'manual',hardware_mode:'none'});
-      doc.selectModel(family.key,family,options,entries=>{
-        if(family.key==='face'&&options.variant==='double_helical'&&options.double_style==='separated'&&Number(entries.gap?.text??0)<=0){
-          const gap=Math.max(Number(entries.module?.text.replace(',','.')??2),4);
-          entries.gap={text:automaticText(gap),exact:gap,typed:false};
-        }
-      });
-    }});
-  $('family').addEventListener('change' ,() => doc.selectFamily($('family').value,catalog.families.find(f => f.key === $('family').value)));
+  installStageControls();
+  installModelCatalog(initChoiceMenus());
+  $('family').addEventListener('change' ,() => !doc.stages && doc.selectFamily($('family').value,catalog.families.find(f => f.key === $('family').value)));
   for (const b of document.querySelectorAll('[data-tab]')) b.addEventListener('click',() => switchTab(b.dataset.tab));
   for (const b of document.querySelectorAll('[data-inspection]')) b.addEventListener('click',() => chooseInspection(b.dataset.inspection));
   for (const list of document.querySelectorAll('[role=tablist]')) list.addEventListener('keydown',event => {
@@ -2014,13 +3000,17 @@ function setup() {
     const file = $('project-file').files[0]; $('project-file').value = ''; if (!file) return;
     if (file.size > 1048576) { await dialog('Project could not be opened','Project JSON is limited to 1 MiB.'); return; }
     const token = currentToken();
-    try { const project = JSON.parse(await file.text()); if (isCurrent(token)) await openProject(project,file.name); }
+    try { const raw=await file.text(),project=JSON.parse(raw); if (isCurrent(token)) await openProject(project,file.name,raw); }
     catch (error) { if (isCurrent(token)) await dialog('Project could not be opened',error.message); }
   });
   $('save-document').addEventListener('click',() => saveProject()); $('save-as-document').addEventListener('click',() => saveProject({saveAs:true})); $('export-document').addEventListener('click',exportDialog); $('last-export').addEventListener('click',showLastExport); $('recent-documents').addEventListener('click',recentDialog);
   $('undo').addEventListener('click',() => { if (!busy) doc.undo(); }); $('redo').addEventListener('click',() => { if (!busy) doc.redo(); });
   $('reset-family').addEventListener('click',async () => {
     if (await dialog('Reset this model?','Restore this model’s default dimensions and construction. Other model drafts are kept. You can Undo this change.',[{label:'Cancel',value:null},{label:'Reset model',value:'reset',primary:true}]) !== 'reset') return;
+    if(doc.stages){
+      await commitStages([{operation:'replace',index:doc.active,stage:{family:doc.family,parameters:{},angle:doc.stages[doc.active].angle}}],doc.active,{reset:true});
+      return;
+    }
     doc.checkpoint(); delete doc.state.families[doc.family]; schema = familyDefinition(); doc.ensure(schema); doc.changed();
     resetRevision=doc.revision;updateActions();
   });
@@ -2030,23 +3020,40 @@ function setup() {
   $('recover-document').addEventListener('click',recoverDocument);
   $('fit-view').addEventListener('click',() => viewer.fit());
   for (const [id,key] of [['show-supports','supports'],['show-housing','housing'],['section-view','section']]) $(id).addEventListener('change',() => { viewer[key] = $(id).checked; if (key !== 'section') { viewer.updateFraming(); refreshToothDetail(); } viewer.render(); renderInspection(); });
-  $('explosion').addEventListener('input',() => { setPlaying(false); viewer.explosion = Number($('explosion').value); syncDisplayControls(); viewer.render(); });
+  const phaseDimples = $('phase-dimples'), phaseLines = $('phase-lines');
+  for (const toggle of [phaseDimples,phaseLines]) toggle.addEventListener('change',() => {
+    viewer.phaseMarks = ['none','dimples','lines','both'][Number(phaseDimples.checked)+2*Number(phaseLines.checked)];
+    viewer.render();
+    events.dispatchEvent(new Event('phasemarkerschange'));
+  });
+  $('explosion').addEventListener('input',changeExplosion);
   $('play-motion').addEventListener('click',() => setPlaying(!playing)); $('reset-motion').addEventListener('click',resetMotion);
   $('phase-range').addEventListener('input',scrubPreviewPhase); $('motion-io').addEventListener('click',() => switchTab('motion'));
-  $('motion-rpm').addEventListener('input',() => doc.editNumber('input_rpm',$('motion-rpm').value));
+  $('motion-rpm').addEventListener('input',() => editModelNumber('input_rpm',$('motion-rpm').value));
   $('motion-rpm').addEventListener('keydown',event => { if (event.key === 'Enter') { event.preventDefault(); commitRates(); } });
   $('motion-rpm').addEventListener('blur',() => { if (rateEditing) commitRates(); });
-  $('rpm-slider').addEventListener('input',() => previewSpeed(Math.round(unscaleRPM(Number($('rpm-slider').value)))));
-  $('rpm-slider').addEventListener('change',() => { if (!speedSliderKeyActive) commitSpeedPreview(); });
-  $('rpm-slider').addEventListener('blur',commitSpeedPreview);
-  $('rpm-slider').addEventListener('pointercancel',cancelSpeedPreview);
-  const speedSliderKeys = new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown']);
-  $('rpm-slider').addEventListener('keydown',event => {
-    if (speedSliderKeys.has(event.key)) speedSliderKeyActive = true;
-    else if (event.key === 'Escape') { event.preventDefault(); cancelSpeedPreview(); }
+  const slider = $('rpm-slider');
+  const previewPosition = () => previewSpeed(Math.round(slider.valueAsNumber) * (reverseAtZero===doc.identity ? -1 : 1));
+  slider.addEventListener('input',previewPosition);
+  slider.addEventListener('change',() => { if (!speedSliderKeyActive) commitSpeedPreview(); });
+  slider.addEventListener('blur',commitSpeedPreview);
+  slider.addEventListener('pointercancel',cancelSpeedPreview);
+  const steps = {ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1,PageDown:-100,PageUp:100,Home:-Infinity,End:Infinity};
+  slider.addEventListener('keydown',event => {
+    if (event.key === 'Escape') { event.preventDefault(); cancelSpeedPreview(); return; }
+    if (!Object.hasOwn(steps,event.key)) return;
+    event.preventDefault();
+    const next = Math.max(Number(slider.min),Math.min(Number(slider.max),slider.valueAsNumber+steps[event.key]));
+    if (next === slider.valueAsNumber) return;
+    speedSliderKeyActive = true;
+    slider.value = next;
+    previewPosition();
   });
-  $('rpm-slider').addEventListener('keyup',event => { if (speedSliderKeys.has(event.key)) commitSpeedPreview(); });
-  for (const [id,delta] of [['rpm-minus',-1],['rpm-plus',1]]) $(id).addEventListener('click',() => editSpeed((numberValue(doc.entries.input_rpm,schema.fields.find(f => f.key === 'input_rpm')).value ?? design?.values.input_rpm ?? 0)+delta));
+  slider.addEventListener('keyup',event => {
+    if (speedSliderKeyActive && Object.hasOwn(steps,event.key)) commitSpeedPreview();
+  });
+  $('rpm-direction').addEventListener('click',reverseInput);
+  for (const [id,delta] of [['rpm-minus',-1],['rpm-plus',1]]) $(id).addEventListener('click',() => stepInput(delta));
   $('front-view').addEventListener('click',() => selectView('front'));
   for (const [id,name] of [['isometric-view','isometric'],['top-view','top']]) $(id).addEventListener('click',() => selectView(name));
   for (const [code,name] of Object.entries(LANGUAGES)) {
@@ -2057,13 +3064,20 @@ function setup() {
     label.lang = code; label.append(input,document.createTextNode(' '+name));
     $('language-options').append(label);
   }
-  initLanguage(preferences.language).then(ui => { languageUI = ui; ui.setLanguage(preferences.language); }).catch(error => {
+  initLanguage(() => preferences.language).then(ui => {
+    languageUI = ui;
+    document.addEventListener('ratiolab-language-change',updateDocumentHeading);
+    updateDocumentHeading();
+  }).catch(error => {
     $('language-menu').hidden = true; status(error.message,'error');
   });
   $('close-tool-dock').addEventListener('click',closeToolDock);
   $('close-tooth-detail').addEventListener('click',()=>{closeToothDetail();$('model-canvas').focus({preventScroll:true});});
   $('reset-tooth-camera').addEventListener('click',()=>viewer.resetToothCamera());
   events.addEventListener('design',refreshToothDetail);
+  events.addEventListener('design',()=>{
+    if (activeTool==='search' && dockMode==='inspection' && design?.tool_capabilities?.search?.available===false) closeToolDock();
+  });
   $('cube-home').addEventListener('click',()=>{closeToothDetail(false);viewer.fit();});
   $('cube-fit').addEventListener('click',fitModel);
   $('pan-view').addEventListener('click',()=>{
@@ -2118,7 +3132,6 @@ function setup() {
   document.addEventListener('scroll',scheduleOverlayPlacement,true);
   window.addEventListener('resize',scheduleOverlayPlacement);
   document.addEventListener('keydown',event => { if (event.key === 'Escape' && !$('app-dialog').open && !$('settings-dialog').open) { if (helpAnchor) { const binding = helpBindings.get(helpAnchor), trigger = binding?.focusTarget ?? binding?.trigger; const focused = helpPane?.contains(document.activeElement); closeParameterHelp({dismiss:true}); if (focused) trigger?.focus({preventScroll:true}); return; } closeToolDock(); for (const menu of document.querySelectorAll('.popover[open]')) menu.open = false; } });
-  $('playback-speed').addEventListener('change',() => { lastTick = 0; });
   document.addEventListener('visibilitychange',() => { if (document.hidden) setPlaying(false); });
   window.addEventListener('beforeunload',event => { saveRecovery(); if (doc.dirty) { event.preventDefault(); event.returnValue = ''; } });
   window.addEventListener('pagehide',() => { saveRecovery(); setPlaying(false); });
@@ -2127,10 +3140,11 @@ function setup() {
   // matches() after every await. No analysis result may outlive invalidation.
   const api = {
     events, engine, viewer, document:doc,
-    snapshot() { return currentValid() ? {token:{...currentToken(),operation:operationSerial,designId:design.design_id},design,phase,parameters:clone(design.values),family:doc.family,modelLabel:$('family-variant-chip').textContent,indices:selectedIndices()} : null; },
+    snapshot() { return currentValid() ? {token:{...currentToken(),operation:operationSerial,designId:design.design_id},design,phase,parameters:clone(design.values),family:design.family,modelLabel:modelLabel(),indices:selectedIndices()} : null; },
     matches(token) { return currentValid() && isCurrent(token) && (token.operation == null || token.operation === operationSerial) && (token.designId == null || token.designId === design.design_id); },
     async request(method,payload = {}) { const snapshot = this.snapshot(); if (!snapshot) throw Error('Wait for a valid current model.'); if (['documents','metrology','search','search_quick','interference','backlash'].includes(method)) events.dispatchEvent(new CustomEvent('querybegin',{detail:{method}})); const result = await engine.request(method,{design_id:snapshot.design.design_id,...payload}); if (!this.matches(snapshot.token)) throw new DOMException('The document changed.','AbortError'); return result; },
     applyParameters(values) {
+      if(doc.stages)throw Error('Choose a standalone model.');
       if (!currentValid()) throw Error('Wait for a valid current model.');
       const definitions = new Map([...schema.fields,...schema.options].map(f => [f.key,f]));
       for (const [key,value] of Object.entries(values)) {
@@ -2152,6 +3166,7 @@ function setup() {
       doc.changed();
     },
     applySearchProposal(answer) {
+      if(doc.stages)throw Error('Choose a standalone model.');
       if (!currentValid()) throw Error('Wait for a valid current model.');
       doc.applyProposal(answer.schema, answer.values);
     },

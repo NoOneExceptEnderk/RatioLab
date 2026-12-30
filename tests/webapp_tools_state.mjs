@@ -4,6 +4,7 @@
 // This checks async ownership and buffer lifecycle, not browser/WebGL visuals.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import test from 'node:test';
 import vm from 'node:vm';
 import {webModules} from './webapp_modules.mjs';
 import {fileURLToPath} from 'node:url';
@@ -55,19 +56,57 @@ for(const [width,height]of [[900,400],[333,800],[720,720]])for(const yaw of [-1.
 class Custom extends Event{constructor(type,{detail}={}){super(type);this.detail=detail;}}
 globalThis.CustomEvent=Custom;
 const gls=[];
-function graphics(){const log={uploads:[],deletes:0};const gl=new Proxy({NO_ERROR:0,COMPILE_STATUS:1,LINK_STATUS:2,getShaderParameter:()=>true,getProgramParameter:()=>true,getError:()=>0,createBuffer:()=>({}),createShader:()=>({}),createProgram:()=>({}),getAttribLocation:()=>0,getUniformLocation:()=>({}),bufferData:(_target,values)=>log.uploads.push([...values]),deleteBuffer:()=>log.deletes++},{get:(o,k)=>k in o?o[k]:()=>{}});gls.push(log);return gl;}
+function graphics() {
+  const log={uploads:[],deletes:0,uniforms:new Map()};
+  const gl=new Proxy({
+    NO_ERROR:0,COMPILE_STATUS:1,LINK_STATUS:2,getShaderParameter:()=>true,getProgramParameter:()=>true,getError:()=>0,
+    createBuffer:()=>({}),createShader:()=>({}),createProgram:()=>({}),getAttribLocation:()=>0,
+    getUniformLocation:(_program,name)=>name,
+    uniform4f:(name,...values)=>log.uniforms.set(name,values),
+    uniform4fv:(name,values)=>log.uniforms.set(name,values),
+    bufferData:(_target,values)=>log.uploads.push([...values]),deleteBuffer:()=>log.deletes++,
+  },{get:(o,k)=>k in o?o[k]:()=>{}});
+  gls.push(log);
+  return gl;
+}
 class Element extends EventTarget {
-  constructor(tag){super();this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.disabled=false;this.hidden=false;this._value='';this.textContent='';this.parent=null;this.width=640;this.height=480;}
+  constructor(tag){super();this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.disabled=false;this.hidden=false;this._value='';this.parent=null;this.width=640;this.height=480;}
+  get nodeType(){return 1;}
+  get parentElement(){return this.parent;}
+  get childNodes(){return this.textNode?[this.textNode,...this.children]:this.children;}
+  get textContent(){return (this.textNode?.data??'')+this.children.map(n=>n.textContent).join('');}
+  set textContent(value){this.textNode={nodeType:3,parentElement:this,data:String(value)};this.children=[];}
+  get labels(){return this.parent?.tagName==='label'?[this.parent]:[];}
+  get selectedOptions(){return this.options.filter(option=>option.value===this.value);}
+  get classList(){return {add:name=>this.className=name};}
+  after(node){node.parent=this.parent;this.parent.children.splice(this.parent.children.indexOf(this)+1,0,node);}
+  contains(node){return node===this||this.children.some(child=>child.contains(node));}
+  matches(selector){
+    if(selector==='button:not(:disabled)')return this.tagName==='button'&&!this.disabled;
+    return selector===this.tagName||('noI18n' in this.dataset&&selector.includes('[data-no-i18n]'));
+  }
+  closest(selector){return this.matches(selector)?this:this.parent?.closest(selector)??null;}
+  querySelector(selector){return this.querySelectorAll(selector)[0]??null;}
+  querySelectorAll(selector){return this.children.flatMap(n=>[...(n.matches(selector)?[n]:[]),...n.querySelectorAll(selector)]);}
   get value(){if(this.tagName==='select' && !this.children.some(o=>String(o.value)===String(this._value)))return String(this.children[0]?.value??'');return this._value;}
   set value(v){this._value=String(v);}
   get options(){return this.children;}
-  focus(){document.activeElement=this;}
+  focus(){document.activeElement=this;this.dispatchEvent(new Event('focus'));}
   append(...nodes){for(const n of nodes){n.parent=this;this.children.push(n);}}
   prepend(...nodes){for(const n of nodes)n.parent=this;this.children.unshift(...nodes);}
-  replaceChildren(...nodes){this.children=[];this.append(...nodes);}
+  remove(){
+    if(!this.parent)return;
+    if(this.contains(document.activeElement))document.activeElement=document.body;
+    this.parent.children.splice(this.parent.children.indexOf(this),1);this.parent=null;
+  }
+  replaceChildren(...nodes){
+    // Removing a focused child loses focus even if the same node is reinserted.
+    for(const child of [...this.children])child.remove();
+    this.append(...nodes);
+  }
   insertBefore(n,before){n.parent=this;this.children.splice(this.children.indexOf(before),0,n);}
   setAttribute(k,v){this.attributes[k]=String(v);}
-  getAttribute(k){return this.attributes[k];}
+  getAttribute(k){return this.attributes[k]??null;}
   removeAttribute(k){delete this.attributes[k];}
   getBoundingClientRect(){return {left:0,top:0,width:640,height:480};}
   getContext(){return this.gl??=graphics();}
@@ -82,10 +121,14 @@ const events=new EventTarget(),engine=new EventTarget(),registry=new Map();
 let valid=true,analysis=false,paused=0,cancelled=0,transaction=null,downloads=0,workerQuery=0,calls=[],pending=null,delayedApply=null,incompleteBacklash=false,applyError=null,supportedMetrology=false;
 const rawEntries={module:{text:'2.0000000000000000',exact:2,typed:true},input_rpm:{text:'31.123456789012300',exact:31.1234567890123,typed:true}};
 const originalRawEntries=structuredClone(rawEntries);
+let pendingSearchPreview;
 let snapshot={token:{identity:'doc',revision:1,operation:1,designId:7},phase:0,family:'parallel',parameters:{variant:'double',double_style:'joined',wheel:60,gap:0},design:{design_id:7,analysis:{signed_ratio:-3},parts:[{index:0,name:'Pinion'},{index:1,name:'Wheel'}]}};
 let source={frame:{parts:[]},selected:new Set([1]),hidden:new Set([1]),supports:false,housing:false,section:true,explosion:.37,setSelection(indices){this.selected=new Set(indices);},applyFrame(frame){this.frame=frame;},addEventListener(){}};
 const emit=(type,detail)=>events.dispatchEvent(new Custom(type,{detail}));
-const schema={supported:true,quick:{radial:false, variants:[{value:'double',label:'Double helical',stages:1,teeth:'double',bearings:['manual'],ports:{}}],teeth:{double:'Double helical'},modes:{manual:'Manual'},bearings:{},profiles:{},port_labels:{}},variables:[{key:'wheel',label:'Wheel teeth',current:60,minimum:10,maximum:200,step:1}],settings:{target:3}};
+const schema={supported:true,quick:{radial:false, variants:[{value:'double',label:'Double helical',stages:1,teeth:'double',bearings:['manual'],ports:{}}],teeth:{double:'Double helical'},modes:{manual:'Manual'},bearings:{},profiles:{},port_labels:{}},variables:[
+  {key:'wheel',label:'Wheel teeth',current:60,minimum:10,maximum:200,step:1,vary:true,initial_range:[56,64,1]},
+  {key:'module',label:'Normal module [mm]',current:2,minimum:.1,maximum:10,step:.1,vary:false,size_parameter:true,initial_range:[1,2,.5]}
+],settings:{target:3}};
 const result=(method,data,text='Canonical report')=>({query_id:'q'+(++workerQuery),design_id:7,method,data,text,buffers:[]});
 const searchResult=()=>result('search',{complete:false,partial:true,visited:1,total:2,reason:'candidate budget',proposals:[{ratio:-3.1,error_percent:3.333,xyz:[80,12,20],changes:{wheel:62}}]});
 const api={events,engine,viewer:source,pickMode:'navigate',snapshot:()=>valid?structuredClone(snapshot):null,matches:t=>valid && JSON.stringify(t)===JSON.stringify(snapshot.token),registerTool:(key,c)=>registry.set(key,c),setDockPanel(){},setPlaying(){},async pauseForAnalysis(){paused++;},setAnalysisActive(v){analysis=v;},async requestPose(phase){snapshot.phase=phase;source.frame={parts:[],phase};return true;},restoreInspection(frame,phase,selection){source.frame=frame;snapshot.phase=phase;source.setSelection(selection);},refreshInspection(){},applyParameters(values){assert.equal(analysis,false);if(applyError)throw Error(applyError);for(const key of Object.keys(values))if(!['wheel','module','input_rpm','center_extra','variant','double_style'].includes(key))throw Error('Unknown parameter: '+key);for(const [key,value] of Object.entries(values))if(key in rawEntries)rawEntries[key]={text:String(value),exact:value,typed:false};transaction=values;snapshot.token.revision++;valid=false;emit('invalidate');},downloadBlob(){downloads++;},
@@ -95,7 +138,10 @@ const api={events,engine,viewer:source,pickMode:'navigate',snapshot:()=>valid?st
     if(method==='search_schema')return structuredClone(schema);
     if(method==='search_quick')return result('search',{quick:true,complete:true,settings:{tolerance_percent:1},
       proposals:[{ratio:-5,error_percent:0,values:{variant:'double',wheel:100},size_text:'120 × 60 mm · 26 mm axial',changes:{wheel:[60,100]}}],visited:1,total:1});
-    if(method==='search_preview')throw Error('Preview unavailable in this fixture');
+    if(method==='search_preview'){
+      if(pendingSearchPreview)return pendingSearchPreview.promise;
+      throw Error('Preview unavailable in this fixture');
+    }
     if(method==='search_apply'){if(delayedApply)return new Promise(resolve=>{delayedApply.resolve=resolve;});return {values:{wheel:62,gap:0,module:2,input_rpm:31.1234567890123,variant:'double',double_style:'joined'},changes:{wheel:62}};}
     if(method==='proposal_apply')return {center_extra:.30000000000000426};
     if(method==='query_export')return {name:'query.txt',mime:'text/plain',buffer:0,buffers:[new Uint8Array([65]).buffer]};
@@ -106,6 +152,10 @@ const api={events,engine,viewer:source,pickMode:'navigate',snapshot:()=>valid?st
     if(method==='backlash'){const f=new Float32Array([123,0,0,0,1,0,0,0,1]);return {...result(method,{status:incompleteBacklash?'incomplete':'ready',reason:incompleteBacklash?'Pose limit':'Canonical check complete',applicable:!incompleteBacklash,proposal_id:'proposal',interference:{coverage_complete:!incompleteBacklash}}),candidate:{motion:{},parts:[{index:0,color:[1,1,1],role:'gear',bounds_mm:{minimum:[0,0,0],maximum:[123,1,1]},mesh:{positions:0,normals:1,vertex_count:3}}]},buffers:[f.buffer,new Float32Array(9).buffer]};}
     throw Error('Unexpected method '+method);
   }};
+const displayStates = [], framingStates = [];
+const viewOptions = () => [source.supports, source.housing, source.section, source.explosion];
+api.syncDisplayControls = () => displayStates.push(viewOptions());
+source.updateFraming = () => framingStates.push(viewOptions());
 const tools=initTools(api),p=tools.panels;
 const settle=async()=>{await new Promise(resolve=>setTimeout(resolve,5));};
 const formEdit=panel=>panel.form.dispatchEvent(new Event('input'));
@@ -163,7 +213,11 @@ supportedMetrology=false;
 emit('querybegin',{method:'documents'});assert.ok(metrology.downloads.every(b=>b.disabled));
 await registry.get('interference').open();const check=p.get('interference');check.run.click();await settle();assert.match(check.summary.textContent,/INCOMPLETE/);assert.equal(check.rows.children[1].dataset.sourcePair,'0,1');
 const priorFrame=structuredClone(source.frame);check.rows.children[1].click();await settle();assert.equal(snapshot.phase,Math.PI/6);assert.deepEqual([...source.selected],[0,1]);assert.equal(source.section,false);assert.equal(source.explosion,0);assert.equal(source.supports,true);assert.equal(source.hidden.size,0);
+assert.deepEqual(displayStates.at(-1), [true,true,false,0]);
+assert.deepEqual(framingStates.at(-1), displayStates.at(-1));
 check.rows.children.at(-1).click();assert.equal(snapshot.phase,0);assert.deepEqual(source.frame,priorFrame);assert.deepEqual([...source.selected],[1]);assert.deepEqual([...source.hidden],[1]);assert.equal(source.section,true);assert.equal(source.explosion,.37);
+assert.deepEqual(displayStates.at(-1), [false,false,true,.37]);
+assert.deepEqual(framingStates.at(-1), displayStates.at(-1));
 // Candidate uses its own transferred channels, never replaces source, and frees
 // every uploaded buffer on invalidation. Its render never touches global guides.
 await registry.get('backlash').open();const backlash=p.get('backlash'),originalSource=api.viewer;backlash.run.click();await settle();assert.equal(backlash.apply.disabled,false);assert.equal(api.viewer,originalSource);assert.equal(guideAccess,0);const candidateGL=gls.at(-1);assert.equal(candidateGL.uploads[0][0],123);assert.equal(candidateGL.deletes,0);formEdit(backlash);assert.equal(candidateGL.deletes,2);assert.equal(backlash.preview.children.length,0);assert.equal(backlash.apply.disabled,true);
@@ -188,15 +242,54 @@ search.quick.fields.x.input.value='125';
 search.quickForm.dispatchEvent(new Event('input'));
 search.run.click();await settle();
 assert.deepEqual(calls.findLast(c=>c.method==='search_quick').payload,
-  {ratio:'5:1',variants:['double'],limits:{x:125},construction:{}});
+  {ratio:'5:1',variants:['double'],limits:{x:125},construction:{},vary_dimensions:true});
 assert.ok(calls.some(c=>c.method==='search_preview'));
 assert.equal(search.selected,0);
+assert.match(search.preview.children.at(-1).textContent,/Proposal preview unavailable/);
+source.phaseMarks='both';
+pendingSearchPreview=defer();
+search.rows.children[0].click();
+source.phaseMarks='lines';
+emit('phasemarkerschange');
+const markedPart={...part(0,'gear'),phase_markers:{origin:[0,0,0],dot:[1,0,0,1],axis:[0,1,0,.25],ends:[-1,1,0,0],plane:[0,0,1,.001]}};
+pendingSearchPreview.resolve({candidate:{motion:{},parts:[markedPart]},buffers});
+pendingSearchPreview=null;
+await settle();
+assert.equal(search.preview.children.at(-1).tagName,'canvas');
+const proposalUniforms=gls.at(-1).uniforms;
+function assertMarks(uniforms,dots,lines) {
+  const enabled=uniforms.get('uMarkerPlane')[3]>0;
+  assert.equal(enabled && uniforms.get('uMarkerDot')[3]>0,dots);
+  assert.equal(enabled && uniforms.get('uMarkerDirection')[3]>0,lines);
+}
+assertMarks(proposalUniforms,false,true);
+for(const [mode,dots,lines] of [['none',false,false],['dimples',true,false],['both',true,true],['lines',false,true]]) {
+  source.phaseMarks=mode;
+  emit('phasemarkerschange');
+  assertMarks(proposalUniforms,dots,lines);
+}
 search.apply.click();await settle();
 assert.equal(transaction.wheel,62);
 valid=true;emit('design');await settle();
-search.modeButton.click();
+search.quick.fields.ratio.input.value='-1:4';
+search.quick.fields.x.input.value='125.123456789';
+search.quick.fields.y.input.value='';
+search.compact.checked=false;
+search.modeButton.click();await settle();
 assert.equal(search.form.hidden,false);
 assert.equal(search.quickForm.hidden,true);
+assert.equal(search.fields.target.input.value,'0.25');
+assert.equal(search.fields.direction.input.value,'opposite');
+assert.equal(search.fields.x.input.value,'125.123456789');
+assert.equal(search.fields.y.input.value,'∞');
+search.fields.max_seconds.input.value='49';
+search.fields.z.input.value='37.125';
+search.modeButton.click();await settle();
+search.quick.fields.x.input.value='126.001';
+search.modeButton.click();await settle();
+assert.equal(search.fields.x.input.value,'126.001');
+assert.equal(search.fields.z.input.value,'37.125');
+assert.equal(search.fields.max_seconds.input.value,'49');
 
 const matrix=identityMatrix();matrix[12]=12.3456789012345;
 viewer.applyFrame({parts:[{index:0,matrix},{index:1,matrix:identityMatrix()}]});viewer.section=true;
@@ -213,4 +306,195 @@ viewer.housing=true;
 assert.deepEqual(viewer.explosionOffset(viewer.design.parts[0]),[0,0,.1]);
 viewer.housing=false;
 viewer.yaw+=.1;assert.notEqual(viewer.pickState(200,150).key,picked.key);viewer.yaw-=.1;viewer.setVisibility(0,false);assert.deepEqual(viewer.pickState(200,150).payload.visible_indices,[]);viewer.dispose();
+
+// Keep the same open tool and controls while changing language. None of the
+// option values, drafts or model data may be derived from a translated caption.
+snapshot.modelLabel='Parallel shaft reducer / Spur teeth';
+schema.construction_fields=[{key:'io_scheme',label:'Input and output',value:'forward',
+  choices:[['forward','Pinion → Wheel'],['reverse','Wheel → Pinion']]},
+  {key:'shaft_bushing',label:'Output shaft bushings',value:'none',
+    choices:[['none','Standard construction'],...Array.from({length:8},(_,i)=>['part'+i,'Bushing · '+i])]}];
+await registry.get('search').open();
+const io=search.quick.fields.io_scheme.input,ranking=search.fields.ranking.input;
+const axis=search.axesBox.children.find(n=>n.className==='tool-axis');
+const mode=axis.children.find(n=>n.tagName==='select'),custom=axis.children.find(n=>n.tagName==='input');
+const limits=axis.children.find(n=>n.className==='tool-range').children.map(label=>label.children[0]);
+mode.value='custom';mode.dispatchEvent(new Event('change'));
+custom.value='53,60:64:2';custom.dispatchEvent(new Event('input'));
+ranking.value='ratio';
+const originalDraft=structuredClone(search.axes.get('wheel')),originalSnapshot=structuredClone(snapshot);
+const languageURL=new URL('../webapp/ui-language.js',import.meta.url);
+const lang=new vm.SourceTextModule(fs.readFileSync(languageURL,'utf8'),{initializeImportMeta(meta){meta.url=languageURL.href;}});
+await lang.link(graph.resolve);await lang.evaluate();
+const {initChoiceMenus}=(await graph.load('./choice-menu.js')).namespace;
+globalThis.document=Object.assign(new EventTarget(),document,{body:new Element('body'),documentElement:{},hasFocus:()=>true});
+globalThis.window=new EventTarget();
+document.body.append(search.root);
+// The control preset has a translatable name and technical option captions.
+const preset=new Element('select'),presetOption=new Element('option');
+preset.id='preset';preset.dataset.noI18n='';preset.setAttribute('aria-label','Control preset');
+presetOption.value='native';presetOption.textContent='Pinion';preset.append(presetOption);document.body.append(preset);
+const watchers=new Map();
+globalThis.MutationObserver=class {
+  constructor(callback){this.callback=callback;}
+  observe(target){watchers.set(target,this.callback);}
+  disconnect(){}
+};
+const ready=defer();
+globalThis.fetch=async()=>({ok:true,json:()=>ready.promise});
+const language=lang.namespace.initLanguage('it');
+const choices=initChoiceMenus();
+const button=select=>select.parent.children.find(n=>n.id===select.id+'-choice');
+const list=select=>document.body.children.find(n=>n.id===button(select).getAttribute('aria-controls')).children[1];
+const aria=n=>n.getAttribute('aria-label');
+const choiceNames=()=>[button(io),list(io),button(ranking),list(ranking)].map(aria);
+const english=['Input and output','Input and output','Compare results by','Compare results by'];
+await test('choice names exclude the options and arrow before catalog delivery',()=>{
+  assert.deepEqual(choiceNames(),english);
+});
+ready.resolve({translations:{en:{},it:{
+  'Input and output':'Ingresso e uscita','Compare results by':'Ordina per','Closest ratio':'Rapporto più vicino',
+  'Control preset':'Preset dei comandi',
+  'Standard construction':'Costruzione standard','Bushing':'Boccola',
+  'Pinion':'Pignone','Wheel':'Ruota','Wheel teeth':'Denti ruota','Parallel shaft reducer':'Riduttore','Spur teeth':'Denti dritti',
+  'Ingresso e uscita':'wrong second translation','Pignone':'wrong second translation',
+  '{message0} grid mode':'Modalità di griglia: {message0}','{message0} custom grid':'Griglia personalizzata: {message0}',
+  '{message0} range: From':'Da: {message0}','{message0} range: To':'A: {message0}','{message0} range: Step':'Incremento: {message0}'
+}}});
+const ui=await language;
+// Deliver native select and label changes, followed by the translator's visit
+// to newly inserted presentation nodes (including already translated text).
+function flushChoices(){
+  for(const [target,callback] of watchers)if(target!==document.body)callback([{type:'characterData',target}]);
+  watchers.get(document.body)([{type:'childList',addedNodes:[document.body]}]);
+}
+await test('late catalog and repeated language changes use the current label only once',()=>{
+  flushChoices();
+  assert.deepEqual(choiceNames(),['Ingresso e uscita','Ingresso e uscita','Ordina per','Ordina per']);
+  assert.equal(button(io).children[0].textContent,'Pignone → Ruota');
+  ui.setLanguage('en');flushChoices();
+  assert.deepEqual(choiceNames(),english);
+  assert.equal(button(io).children[0].textContent,'Pinion → Wheel');
+  assert.deepEqual(io.options.map(o=>o.value),['forward','reverse']);
+  assert.equal(io.value,'forward');assert.equal(ranking.value,'ratio');
+});
+await test('open search translates grid names in place and preserves the custom draft',()=>{
+  ui.setLanguage('it');flushChoices();
+  assert.equal(search.context.textContent.split('\n')[0],'Riduttore / Denti dritti');
+  assert.deepEqual([mode,button(mode),custom,...limits].map(aria),['Modalità di griglia: Denti ruota',
+    'Modalità di griglia: Denti ruota','Griglia personalizzata: Denti ruota','Da: Denti ruota','A: Denti ruota','Incremento: Denti ruota']);
+  ui.setLanguage('en');flushChoices();
+  assert.equal(search.context.textContent.split('\n')[0],'Parallel shaft reducer / Spur teeth');
+  assert.deepEqual([mode,button(mode),custom,...limits].map(aria),['Wheel teeth grid mode','Wheel teeth grid mode',
+    'Wheel teeth custom grid','Wheel teeth range: From','Wheel teeth range: To','Wheel teeth range: Step']);
+  assert.ok(search.root.contains(custom));
+  assert.equal(custom.value,'53,60:64:2');assert.equal(mode.value,'custom');
+  assert.deepEqual(search.axes.get('wheel'),originalDraft);assert.deepEqual(snapshot,originalSnapshot);
+});
+await test('technical option captions stay literal while their control is named in the current language',()=>{
+  ui.setLanguage('it');flushChoices();
+  assert.deepEqual([aria(button(preset)),aria(list(preset)),button(preset).children[0].textContent],
+    ['Preset dei comandi','Preset dei comandi','Pinion']);
+  ui.setLanguage('en');flushChoices();
+  assert.equal(aria(button(preset)),'Control preset');
+  assert.equal(preset.value,'native');
+});
+const bushing=search.quick.fields.shaft_bushing.input,options=list(bushing),popup=options.parentElement;
+const filter=popup.children[0],down=()=>popup.dispatchEvent(Object.assign(new Event('keydown'),{key:'ArrowDown'}));
+Object.assign(globalThis,{innerWidth:1280,innerHeight:720});
+let popupOpen=false;
+Object.assign(popup,{style:{},showPopover(){popupOpen=true;},hidePopover(){popupOpen=false;}});
+for(const query of ['construction','n']){
+  await test(`filtered menu keeps keyboard focus when translating "${query}"`,()=>{
+    button(bushing).click();
+    filter.value=query;filter.dispatchEvent(new Event('input'));
+    down();
+    const row=options.children[0];
+    assert.equal(options.children.length,query==='n'?9:1);
+    assert.ok(document.activeElement===row);
+    assert.equal(row.textContent,'Standard construction');
+    try {
+      ui.setLanguage('it');flushChoices();
+      assert.deepEqual(options.children.map(n=>n.textContent),query==='n'?['Costruzione standard']:[]);
+      const target=query==='n'?row:filter;
+      assert.ok(document.activeElement===target,'focus follows the surviving option or returns to search');
+      ui.setLanguage('en');flushChoices();
+      assert.ok(document.activeElement===target);
+      assert.equal(filter.value,query);
+      assert.equal(bushing.value,'none');
+      assert.equal(options.children.length,query==='n'?9:1);
+      assert.equal(options.children[0].textContent,'Standard construction');
+    } finally {
+      choices.close();ui.setLanguage('en');flushChoices();
+    }
+  });
+}
+for(const [query,focus,staysOpen] of [['construction','row',false],['construction','filter',true],['n','row',true]]){
+  await test(`background translation of "${query}" with focus on the ${focus} ${staysOpen?'keeps':'closes'} the menu`,()=>{
+    const trigger=button(bushing),hasFocus=document.hasFocus,changes=[];
+    const onChange=()=>changes.push(bushing.value);
+    bushing.addEventListener('change',onChange);
+    try {
+      trigger.click();
+      filter.value=query;filter.dispatchEvent(new Event('input'));
+      if(focus==='row')down();
+      const current=focus==='row'?options.children[0]:filter;
+      assert.ok(document.activeElement===current);
+      assert.ok(popupOpen);
+      document.hasFocus=()=>false;
+      ui.setLanguage('it');flushChoices();
+      assert.equal(options.children.length,query==='n'?1:0);
+      assert.ok(document.activeElement===(staysOpen?current:document.body),'no focus transfer in the inactive tab');
+      assert.deepEqual([popupOpen,trigger.getAttribute('aria-expanded')],[staysOpen,String(staysOpen)]);
+      assert.equal(filter.value,query);
+      assert.equal(bushing.value,'none');
+      assert.deepEqual(changes,[]);
+    } finally {
+      document.hasFocus=hasFocus;
+      bushing.removeEventListener('change',onChange);
+      choices.close();ui.setLanguage('en');flushChoices();
+    }
+  });
+}
+await test('a disabled focused choice yields to search without stealing focus from another field',()=>{
+  button(bushing).click();down();
+  assert.ok(document.activeElement===options.children[0]);
+  bushing.options[0].disabled=true;flushChoices();
+  assert.ok(document.activeElement===filter);
+  down();
+  assert.ok(document.activeElement===options.children[1]);
+  custom.focus();ui.setLanguage('it');flushChoices();
+  assert.ok(document.activeElement===custom);
+  choices.close();ui.setLanguage('en');flushChoices();
+  assert.ok(document.activeElement===custom);
+});
+for(const mutation of ['disabled','removed']){
+  await test(`short menu closes before returning focus when its last choice is ${mutation}`,()=>{
+    const trigger=button(preset),rows=list(preset),menu=rows.parentElement;
+    let open=false,atFocus;
+    Object.assign(menu,{style:{},showPopover(){open=true;},hidePopover(){open=false;}});
+    const state=()=>[open,trigger.getAttribute('aria-expanded')];
+    const onFocus=()=>{atFocus=state();};
+    try {
+      trigger.click();
+      assert.deepEqual(state(),[true,'true']);
+      assert.ok(document.activeElement===rows.children[0]);
+      trigger.addEventListener('focus',onFocus);
+      if(mutation==='disabled')presetOption.disabled=true;
+      else presetOption.remove();
+      flushChoices();
+      assert.ok(document.activeElement===trigger);
+      assert.deepEqual(atFocus,[false,'false']);
+      assert.deepEqual(state(),[false,'false']);
+      assert.equal(preset.value,mutation==='disabled'?'native':'');
+      trigger.click();
+      assert.deepEqual(state(),[false,'false'],'no popup until a choice is available again');
+    } finally {
+      trigger.removeEventListener('focus',onFocus);
+      choices.close();presetOption.disabled=false;
+      if(!presetOption.parentElement)preset.append(presetOption);
+      flushChoices();
+    }
+  });
+}
 console.log('Tools state, cancellation, canonical Apply gates, candidate resources and inverse-camera checks passed.');

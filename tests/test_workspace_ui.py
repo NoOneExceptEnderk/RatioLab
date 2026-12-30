@@ -47,7 +47,9 @@ class ResultSummaryTests(unittest.TestCase):
 
     def test_envelope_is_the_existing_generator_value(self):
         self.assertEqual(items(generate('planetary'))[2][:3], ('Housing diameter','129.40','mm'))
-        self.assertEqual(items(generate('cycloidal'))[2][:3], ('Housing diameter','94.00','mm'))
+        cycloidal = generate('cycloidal')
+        self.assertEqual(cycloidal.analysis['ring_rollers']['carrier_diameter_mm'], 94)
+        self.assertEqual(items(cycloidal)[2][:3], ('Ring carrier diameter','94.000','mm'))
         self.assertEqual(items(generate('parallel'))[2][:3], ('Centre distance','80.000','mm'))
 
 
@@ -752,6 +754,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue(a.sections['bearings'][0].get_expanded())
 
     def test_panel_rebuild_keeps_scroll_and_advanced_section(self):
+        from test_interference_gui import wait_until
         a = self.app
         a.load_config_data({'format':'solidcraft-riduttori/1','family':'cycloidal',
                             'parameters':generate('cycloidal',{'variant':'dual'}).values})
@@ -761,13 +764,17 @@ class WorkspaceTests(unittest.TestCase):
         a.win.set_default_size(1280,740)
         a.win.present()
         a.advanced_expander.set_expanded(True)
-        pump(.2)
         adj=a.page_scrolls['geometry'].get_vadjustment()
+        # GTK can still report the old adjustment until the first allocation
+        # after remapping. Wait for the panel's restoration ticks to finish.
+        self.assertTrue(wait_until(lambda: a.win.get_width() > 0 and
+                                   adj.get_page_size() > 0 and a._scroll_restore_positions is None))
         self.assertGreater(adj.get_upper()-adj.get_page_size(),100)
         adj.set_value(100)
         before=adj.get_value()
+        self.assertEqual(before, 100)
         a.make_fields()
-        pump(.15)
+        self.assertTrue(wait_until(lambda: a._scroll_restore_positions is None))
         self.assertTrue(a.advanced_expander.get_expanded())
         self.assertEqual(a.fields.get_visible_child_name(),'geometry')
         self.assertAlmostEqual(adj.get_value(),before,delta=1)

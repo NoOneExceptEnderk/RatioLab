@@ -28,61 +28,61 @@ export const UI_CATALOG = {
       "dark": {
         "ratiolab": {
           "colors": {
-            "window": "#1d2229",
-            "text": "#e9eef4",
-            "muted": "#acb9c9",
-            "accent": "#7cc8c8",
-            "on_accent": "#102a2c",
-            "line": "#38414d",
-            "surface": "#242b34",
-            "hover": "#303a46",
-            "focus": "#9bd8d8",
-            "field_label": "#dce4ed",
-            "input": "#151b22",
-            "active": "#29343e",
-            "selected": "#30434a",
-            "preview": "#11161d",
-            "preview_state": "#253642",
-            "preview_text": "#cde4e8",
-            "preview_line": "#405465",
-            "error_bg": "#382623",
-            "error": "#ffb1a5",
-            "error_line": "#9b6257",
-            "number": "#f0f6fb",
-            "warning_bg": "#302a20",
-            "warning_line": "#504534",
-            "invalid_line": "#704940",
-            "warning": "#efbf79",
-            "derived": "#27313b",
-            "field_error": "#f1a596",
-            "io_line": "#718499",
-            "io_input": "#e9a45d",
-            "io_output": "#74c8a4",
-            "io_result": "#addbdd",
-            "status": "#a9cdbb",
-            "trough": "#3c4754",
-            "slider": "#d2dce6"
+            "window": "#13191f",
+            "text": "#f4f6f7",
+            "muted": "#aab6c0",
+            "accent": "#78e1d3",
+            "on_accent": "#09221f",
+            "line": "#2d373f",
+            "surface": "#1b232b",
+            "hover": "#25313a",
+            "focus": "#9aece1",
+            "field_label": "#c0cbd3",
+            "input": "#0d1217",
+            "active": "#1d2b31",
+            "selected": "#193736",
+            "preview": "#0c1014",
+            "preview_state": "#182529",
+            "preview_text": "#ccd9df",
+            "preview_line": "#43555f",
+            "error_bg": "#361e21",
+            "error": "#ffaaa4",
+            "error_line": "#b26867",
+            "number": "#f4f8fa",
+            "warning_bg": "#30271b",
+            "warning_line": "#967446",
+            "invalid_line": "#b26867",
+            "warning": "#ffcd86",
+            "derived": "#152e2f",
+            "field_error": "#ff988e",
+            "io_line": "#647986",
+            "io_input": "#f3b573",
+            "io_output": "#78e1d3",
+            "io_result": "#a9eee4",
+            "status": "#84d7b6",
+            "trough": "#35444f",
+            "slider": "#ecfffc"
           },
           "viewport": {
             "background": [
-              0.065,
-              0.085,
-              0.115
+              0.047058823529411764,
+              0.06274509803921569,
+              0.0784313725490196
             ],
             "grid": [
-              0.12,
-              0.16,
-              0.205
+              0.10980392156862745,
+              0.16470588235294117,
+              0.19607843137254902
             ],
             "axes": [
-              0.87,
-              0.93,
-              0.95
+              0.8784313725490196,
+              0.9294117647058824,
+              0.9450980392156862
             ],
             "selection": [
               1.0,
-              0.78,
-              0.18
+              0.8823529411764706,
+              0.3686274509803922
             ]
           }
         },
@@ -509,7 +509,65 @@ export const UI_CATALOG = {
           }
         }
       }
-    }
+    },
+    "matte": [
+      [
+        "^gear:(gear$|.*pinion|.*_sun|sun_|disc_cycloidal|screw_za|generator_wave|bevel_input_a|.*worm|.*flexible_gear)",
+        [
+          0.12,
+          0.87,
+          0.82
+        ]
+      ],
+      [
+        "^gear:(bevel_input_b|.*_rim2|ring|s[0-9]+_ring|circular_spline)",
+        [
+          0.71,
+          0.79,
+          0.87
+        ]
+      ],
+      [
+        "^gear:.*(shaft|eccentric|flexspline_cup|_hub|bushing|sleeve|bearing)",
+        [
+          0.47,
+          0.53,
+          0.61
+        ]
+      ],
+      [
+        "^housing:",
+        [
+          0.32,
+          0.4,
+          0.49
+        ]
+      ],
+      [
+        "^support:.*bearing",
+        [
+          0.24,
+          0.31,
+          0.38
+        ]
+      ],
+      [
+        "^support:",
+        [
+          0.47,
+          0.53,
+          0.61
+        ]
+      ],
+      [
+        "",
+        [
+          0.93,
+          0.97,
+          1.0
+        ]
+      ]
+    ]
   },
   "mouse": {
     "profiles": {
@@ -538,16 +596,16 @@ export const UI_CATALOG = {
       "undo": "Undo",
       "redo": "Redo",
       "export": "Export",
-      "close": "Close",
+      "close": "Close project",
       "settings": "Settings",
       "view-fit": "Fit model",
       "view-iso": "Isometric view",
-      "view-front": "Front",
-      "view-back": "Back",
-      "view-left": "Left",
-      "view-right": "Right",
-      "view-top": "Top",
-      "view-bottom": "Bottom"
+      "view-front": "Front view",
+      "view-back": "Rear view",
+      "view-left": "Left view",
+      "view-right": "Right view",
+      "view-top": "Top view",
+      "view-bottom": "Bottom view"
     },
     "presets": {
       "ratiolab": "RatioLab",

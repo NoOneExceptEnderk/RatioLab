@@ -342,7 +342,13 @@ def _cone(d, family, key, values):
             X,Y=290+13*cos(angle),111+65*sin(angle)
             d.line(X-10,Y,X+5,Y,color=ORANGE,width=3)
         d.text(94,174,'z = teeth on this bevel',color=ORANGE,size=14)
-        d.footer('Pinion · world +X' if family=='bevel' and key=='pinion' else 'Wheel · world +Z' if family=='bevel' else 'Each side gear' if key=='side_teeth' else 'Transverse output / spider gear')
+        if family=='bevel':
+            if key=='pinion':
+                d.footer('Pinion · local +X' if d.placed else 'Pinion · world +X')
+            else:
+                d.footer('Wheel · local +Z' if d.placed else 'Wheel · world +Z')
+        else:
+            d.footer('Each side gear' if key=='side_teeth' else 'Transverse output / spider gear')
     else:
         d.dimension((290,46),(290,176),'do',offset=30)
         d.text(35,161,'apex',size=12,color=MUTED)
@@ -959,7 +965,7 @@ RENDERERS = {
 }
 
 
-def draw_diagram(area, cr, width, height, help, *, key='', family='', values=None, numbered=False):
+def draw_diagram(area, cr, width, height, help, *, key='', family='', values=None, numbered=False, placed=False):
     """Render a 360 x 220 logical technical illustration into any viewport.
 
     Aspect ratio and context state are preserved. ``area`` is accepted for GTK
@@ -981,6 +987,7 @@ def draw_diagram(area, cr, width, height, help, *, key='', family='', values=Non
         cr.scale(scale,scale)
         cr.set_line_join(1);cr.set_line_cap(1)
         d=Drawing(cr, numbered=numbered)
+        d.placed=placed
         RENDERERS[kind](d,family,key,values)
         return RenderInfo(kind,tuple(d.labels),tuple(d.annotations))
     finally:

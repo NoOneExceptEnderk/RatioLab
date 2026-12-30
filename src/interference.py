@@ -169,6 +169,9 @@ def analyze(design,settings=None,cancel=None,progress=lambda message,fraction:No
         check()
         if not plan.supported:
             result.issues.append(plan.message);return result
+        if design.stages is not None and plan.flex:
+            result.issues.append('The interference check does not support placed strain-wave deformation.')
+            return result
         result.period_turns=period(plan)
         finite=plan.phase_limits
         phase_start=finite[0] if finite is not None else 0.

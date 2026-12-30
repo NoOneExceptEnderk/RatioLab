@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Real export completion and persistent GTK feedback; no file manager launches."""
 from concurrent.futures import CancelledError
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -14,8 +15,12 @@ import gi
 gi.require_version('Gtk','4.0')
 from gi.repository import Gtk,Gdk,Gio,GLib
 import app as module
+import app_paths
+from export_feedback import ExportResult
 from geometry import generate
 import stl_export
+import test_workspace_theme_preferences as fixtures
+from ui_language import catalog
 
 
 def wait_until(predicate,seconds=20):
@@ -33,6 +38,8 @@ class ExportFeedbackGuiTests(unittest.TestCase):
         if not Gtk.init_check() or Gdk.Display.get_default() is None:
             raise unittest.SkipTest('GTK display required')
         cls.temp=TemporaryDirectory(prefix='ratiolab-export-feedback-');cls.root=Path(cls.temp.name)
+        home=patch.object(Path,'home',return_value=cls.root)
+        home.start();cls.addClassCleanup(home.stop)
         cls.env=patch.dict(os.environ,dict(RATIOLAB_UPDATE_CHECK='0',
             XDG_CONFIG_HOME=str(cls.root/'config'),XDG_DATA_HOME=str(cls.root/'data'),
             XDG_CACHE_HOME=str(cls.root/'cache'),APPDATA=str(cls.root/'roaming'),LOCALAPPDATA=str(cls.root/'local')))
@@ -176,6 +183,106 @@ class ExportFeedbackGuiTests(unittest.TestCase):
         self.assertTrue(self.feedback.description.get_text().startswith('Last export'))
         self.assertIn('Complete a valid configuration',self.feedback.notice.get_text())
         self.assertFalse(list(a.output_dir.glob('*.stl')))
+
+
+class ExportFeedbackLanguageTests(unittest.TestCase):
+    setUpClass = fixtures.WorkspaceThemePreferencesTests.__dict__['setUpClass']
+    close_apps = fixtures.WorkspaceThemePreferencesTests.close_apps
+    launch = fixtures.WorkspaceThemePreferencesTests.launch
+
+    def setUp(self):
+        fixtures.WorkspaceThemePreferencesTests.setUp(self)
+        home = patch.object(Path, 'home', return_value=self.root)
+        home.start()
+        self.addCleanup(home.stop)
+
+    def test_hot_language_changes_keep_output_and_folder_names_literal(self):
+        app = self.launch()
+        feedback = app.export_feedback
+        folder = self.root / 'Full assembly · {arg0} · 03 · Wheel · Pinion'
+        folder.mkdir()
+        path = folder / 'Wheel · Pinion'
+        path.write_bytes(b'export')
+        result = ExportResult('STL', (path,), 'Progetto')
+        before = app.document.token, deepcopy(app.project_snapshot())
+        feedback.completed(result)
+        self.assertEqual(feedback.description.get_text(), 'Export complete · STL · Wheel · Pinion')
+        self.assertTrue(feedback.description.get_selectable())
+        self.assertTrue(feedback.destination.get_selectable())
+        for code in ('en', 'it', 'zh-CN', 'en'):
+            app.language.choices[code].set_active(True)
+            app.language.refresh()
+            messages = catalog()['translations'][code]
+            title = messages.get('Export complete', 'Export complete')
+            for name, actual, expected in (
+                ('title', feedback.description.get_text(), title + ' · STL · Wheel · Pinion'),
+                ('outputs', feedback.description.get_tooltip_text(), str(path)),
+                ('folder', feedback.destination.get_text(), str(folder)),
+                ('tooltip', feedback.destination.get_tooltip_text(), str(folder)),
+            ):
+                with self.subTest(language=code, field=name):
+                    self.assertEqual(actual, expected)
+            self.assertIs(feedback.result, result)
+            self.assertEqual(result.outputs, (path,))
+            self.assertEqual(path.read_bytes(), b'export')
+        self.assertEqual((app.document.token, app.project_snapshot()), before)
+
+    def test_localized_start_and_counts_do_not_reinterpret_names_or_previous_output(self):
+        app_paths.save_preferences(language='it')
+        app = self.launch()
+        self.assertEqual(app.language.language, 'it')
+        feedback = app.export_feedback
+        folder = self.root / '12 · Progetto\nWheel'
+        outputs = tuple(folder / name for name in ('{arg0} · Wheel\nPinion', 'Save', '03', 'Full assembly'))
+        for kind, count, suffix in (('Component PDFs', 2, '+ 1 related output'),
+                                    ('BOM and calculations', 4, '+ {arg0} related outputs')):
+            result = ExportResult(kind, outputs[:count], 'Saved')
+            feedback.completed(result)
+            for code in ('it', 'zh-CN', 'en'):
+                app.language.choices[code].set_active(True)
+                messages = catalog()['translations'][code]
+                title = messages.get('Export complete', 'Export complete')
+                extra = messages.get(suffix, suffix).format(arg0=3)
+                with self.subTest(language=code, kind=kind):
+                    self.assertEqual(feedback.description.get_text(),
+                                     f"{title} · {messages[kind]} · {{arg0}} · Wheel\nPinion {extra}")
+                    self.assertEqual(feedback.description.get_tooltip_text(), '\n'.join(map(str, outputs[:count])))
+                    self.assertEqual(feedback.destination.get_text(), str(folder))
+                    self.assertEqual(feedback.destination.get_tooltip_text(), str(folder))
+                    self.assertIs(feedback.result, result)
+            app.language.change('it')
+
+    def test_previous_success_survives_new_jobs_until_dismissed(self):
+        app = self.launch()
+        feedback = app.export_feedback
+        result = ExportResult('Package', (self.root / 'Export complete',), 'Saved')
+        feedback.completed(result)
+        app.language.change('it')
+        for cancelled in (False, True):
+            feedback.begin()
+            self.assertEqual(feedback.notice.get_text(), 'Esportazione in corso…')
+            self.assertEqual(feedback.description.get_text(), 'Ultima esportazione · Pacchetto · Export complete')
+            feedback.failed('', cancelled=cancelled)
+            status = 'Export cancelled' if cancelled else 'Export failed'
+            for code in ('it', 'zh-CN', 'en'):
+                app.language.choices[code].set_active(True)
+                messages = catalog()['translations'][code]
+                self.assertIs(feedback.result, result)
+                self.assertEqual(feedback.description.get_text(),
+                                 f"{messages['Last export']} · {messages['Package']} · Export complete")
+                self.assertEqual(feedback.notice.get_text(), messages[status])
+            app.language.change('it')
+        feedback.dismiss()
+        feedback.begin()
+        self.assertIsNone(feedback.result)
+        self.assertFalse(feedback.destination.get_visible())
+        self.assertFalse(feedback.open_button.get_visible())
+        self.assertIsNone(feedback.description.get_tooltip_text())
+        self.assertEqual(feedback.description.get_text(), 'Esportazione in corso…')
+        feedback.failed('No output')
+        self.assertEqual(feedback.description.get_text(), 'Esportazione non riuscita')
+        app.language.change('en')
+        self.assertEqual(feedback.description.get_text(), 'Export failed')
 
 
 if __name__=='__main__':unittest.main()

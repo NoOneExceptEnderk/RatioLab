@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Persistent feedback for completed standalone exports, independent of geometry."""
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 import gi
 gi.require_version('Gtk','4.0')
 from gi.repository import Gtk,Pango
 import external_programs
+from ui_language import translate
 
 
 @dataclass(frozen=True)
@@ -20,6 +22,24 @@ class ExportResult:
         return self.outputs[0].parent
 
 
+def _result_label(result):
+    """Keep the filename out of both translation and placeholder expansion."""
+    name = result.outputs[0].name
+    extra = len(result.outputs) - 1
+
+    @lru_cache(maxsize=1)
+    def render(title, language):
+        suffix = ''
+        if extra == 1:
+            suffix = ' ' + translate('+ 1 related output', language)
+        elif extra:
+            suffix = ' ' + translate('+ {arg0} related outputs', language).format(arg0=extra)
+        return f'{translate(title, language)} · {translate(result.kind, language)} · {name}{suffix}'
+
+    # Cache only the current caption between GTK refreshes, never the application.
+    return lambda _app, title, language: render(title, language)
+
+
 class Controller:
     def __init__(self,app,container):
         self.app=app;self.result=None;self.latest=False
@@ -30,6 +50,8 @@ class Controller:
                                    max_width_chars=75,css_classes=['action-title'])
         self.destination=Gtk.Label(xalign=0,selectable=True,ellipsize=Pango.EllipsizeMode.MIDDLE,
                                    max_width_chars=75,css_classes=['muted'])
+        self.description._ratiolab_literal_tooltip = True
+        self.destination._ratiolab_no_translate = True
         self.notice=Gtk.Label(xalign=0,wrap=True,max_width_chars=75,visible=False)
         for label in (self.description,self.destination,self.notice):text.append(label)
         self.open_button=Gtk.Button(label='Open folder',valign=Gtk.Align.CENTER)
@@ -45,9 +67,7 @@ class Controller:
         self.destination.set_visible(result is not None)
         if result is not None:
             self.description.remove_css_class('error')
-            extra=len(result.outputs)-1
-            name=result.outputs[0].name+(f' + {extra} related '+('output' if extra==1 else 'outputs') if extra else '')
-            self.description.set_text(f'{"Export complete" if self.latest else "Last export"} · {result.kind} · {name}')
+            self.description.set_text('Export complete' if self.latest else 'Last export')
             self.description.set_tooltip_text('\n'.join(str(path) for path in result.outputs))
             self.destination.set_text(str(result.folder));self.destination.set_tooltip_text(str(result.folder))
         self.box.set_visible(True)
@@ -66,6 +86,7 @@ class Controller:
 
     def completed(self,result):
         self.result=result;self.latest=True
+        self.description._ratiolab_label_localizer = _result_label(result)
         self.set_notice('');self.show_result()
 
     def failed(self,message,cancelled=False):
@@ -79,6 +100,10 @@ class Controller:
 
     def dismiss(self):
         self.result=None;self.latest=False;self.set_notice('');self.box.set_visible(False)
+        self.description._ratiolab_label_localizer = None
+        for label in (self.description, self.destination):
+            label.set_text('')
+            label.set_tooltip_text(None)
 
     def open_folder(self,*_):
         if self.result is None:return

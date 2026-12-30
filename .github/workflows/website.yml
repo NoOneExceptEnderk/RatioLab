@@ -72,8 +72,10 @@ jobs:
       - name: Test canonical documentation, browser composition and safe output
         run: '"$RUNNER_TEMP/ratiolab-site-venv/bin/python" -B -m unittest discover -s website/tests -v'
       - name: Build website and self-hosted app against the latest public stable release
+        env:
+          RATIOLAB_CI_GITHUB_TOKEN: ${{ github.token }}
         run: |
-          GITHUB_SHA="$(git rev-parse HEAD)" "$RUNNER_TEMP/ratiolab-site-venv/bin/python" website/build.py
+          GITHUB_SHA="$(env -u RATIOLAB_CI_GITHUB_TOKEN git rev-parse HEAD)" "$RUNNER_TEMP/ratiolab-site-venv/bin/python" website/build.py
       - uses: actions/upload-artifact@v4
         with:
           name: RatioLab-website

@@ -222,6 +222,25 @@ fn cap_plane_corners(part: &Part, (z, angle, outer): &Section) -> [P3; 4] {
     .map(|point| part.point(point, *z, 0.))
 }
 
+/// Undo the proper stage placement, retaining the original axial coordinate.
+fn flex_local(part: &Part, point: P3) -> P3 {
+    let mut local = if part.frame.is_empty() {
+        point
+    } else {
+        let relative = crate::solid::sub(point, part.frame[0]);
+        std::array::from_fn(|i| {
+            relative
+                .into_iter()
+                .zip(part.frame[i + 1])
+                .map(|(x, b)| x * b)
+                .sum()
+        })
+    };
+    local[0] -= part.center[0];
+    local[1] -= part.center[1];
+    local
+}
+
 pub(crate) fn web_packet(original: &Value) -> Result<Vec<u8>> {
     let a = precision::sampled_arguments(original)?;
     let surface = surfaces::get(&a)?;
@@ -281,15 +300,15 @@ pub(crate) fn web_packet(original: &Value) -> Result<Vec<u8>> {
                     let material = if let Some(m) = references.get(&key) {
                         *m
                     } else {
-                        let weight = if let Some(w) = weights.get(&point[2].to_bits()) {
+                        let [x, y, z] = flex_local(p, point);
+                        let weight = if let Some(w) = weights.get(&z.to_bits()) {
                             *w
                         } else {
-                            let w = wave_weight(point[2], raw)?;
-                            weights.insert(point[2].to_bits(), w);
+                            let w = wave_weight(z, raw)?;
+                            weights.insert(z.to_bits(), w);
                             w
                         };
-                        let material =
-                            wave.unmap(point[0] - p.center[0], point[1] - p.center[1], weight)?;
+                        let material = wave.unmap(x, y, weight)?;
                         references.insert(key, material);
                         material
                     };
@@ -328,10 +347,14 @@ pub(crate) fn web_packet(original: &Value) -> Result<Vec<u8>> {
 pub(crate) fn packet(original: &Value) -> Result<Vec<u8>> {
     let a = precision::sampled_arguments(original)?;
     let descriptions = a["parts"].as_array().ok_or("Preview part array required")?;
+    let raw_descriptions = original["parts"]
+        .as_array()
+        .ok_or("Preview part array required")?;
     if descriptions.len() > 4096 {
         return Err("Preview part count exceeds its resource limit".into());
     }
-    let has_wave = original.get("wave").is_some_and(Value::is_object);
+    let has_wave = original["wave"].is_object()
+        || raw_descriptions.iter().any(|meta| meta["wave"].is_object());
     let mut b = Builder {
         vertices: Vec::new(),
         compensated: a["compensated_sum"] == true,
@@ -562,19 +585,21 @@ pub(crate) fn packet(original: &Value) -> Result<Vec<u8>> {
         Vec::new()
     };
     if has_wave {
-        let raw = &original["wave"];
-        let w = &a["wave"];
-        let wave = Wave::new(
-            precision::sampled_number(&w["a"])?,
-            precision::sampled_number(&w["b"])?,
-            precision::sampled_number(&w["rp"])?,
-        )?;
-        let mut cache: HashMap<[u64; 3], P3> = HashMap::new();
-        let mut weights = HashMap::new();
-        for item in &items {
-            if item.meta["flexspline"] != true {
+        for (item, raw_meta) in items.iter().zip(raw_descriptions) {
+            let (raw, sampled) = if raw_meta["wave"].is_object() {
+                (&raw_meta["wave"], &item.meta["wave"])
+            } else if item.meta["flexspline"] == true && original["wave"].is_object() {
+                (&original["wave"], &a["wave"])
+            } else {
                 continue;
-            }
+            };
+            let wave = Wave::new(
+                precision::sampled_number(&sampled["a"])?,
+                precision::sampled_number(&sampled["b"])?,
+                precision::sampled_number(&sampled["rp"])?,
+            )?;
+            let mut cache: HashMap<[u64; 3], P3> = HashMap::new();
+            let mut weights = HashMap::new();
             let p = &item.surface.part;
             for station in &p.stations {
                 for (l, refs) in std::iter::once(station.outer.as_slice())
@@ -611,14 +636,15 @@ pub(crate) fn packet(original: &Value) -> Result<Vec<u8>> {
                 let material = if let Some(m) = cache.get(&key) {
                     *m
                 } else {
-                    let weight = if let Some(weight) = weights.get(&xyz[2].to_bits()) {
+                    let [x, y, z] = flex_local(p, xyz);
+                    let weight = if let Some(weight) = weights.get(&z.to_bits()) {
                         *weight
                     } else {
-                        let weight = wave_weight(xyz[2], raw)?;
-                        weights.insert(xyz[2].to_bits(), weight);
+                        let weight = wave_weight(z, raw)?;
+                        weights.insert(z.to_bits(), weight);
                         weight
                     };
-                    let material = wave.unmap(xyz[0], xyz[1], weight)?;
+                    let material = wave.unmap(x, y, weight)?;
                     cache.insert(key, material);
                     material
                 };

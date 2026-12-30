@@ -108,8 +108,11 @@ class WolfromWebTests(unittest.TestCase):
     def test_rejected_live_import_and_packing_preserve_accepted_source_and_queries(self):
         accepted = self.source()
         query = self.engine.remember('fixture', {'exact': .5921052631578947}, 'accepted query')
-        self.engine.surfaces[0] = ('retained facet cache',)
-        state = dict(self.engine.__dict__, buffers=list(self.engine.buffers), surfaces=dict(self.engine.surfaces))
+        from component_geometry import displayed_part
+        from rust_surfaces import surface
+        # The shared cache keys preview surfaces by content, not by component index.
+        sun = surface(displayed_part(self.engine.design, 0))
+        state = dict(self.engine.__dict__, buffers=list(self.engine.buffers))
         bad = [dict(planet2=60), dict(planets=4), dict(module=-1), dict(variant='one_rim'),
                dict(variant='helical',helix=36), dict(variant='double',double_style='invalid')]
         bad += [{key: 0} for key in ('profile_shift', 'module2', 'fixed_ring', 'one_rim')]
@@ -121,10 +124,12 @@ class WolfromWebTests(unittest.TestCase):
                     self.assertEqual(self.engine.__dict__, state)
                     self.assertIs(self.engine.design, state['design'])
                     self.assertIs(self.engine.plan, state['plan'])
+                    self.assertIs(surface(displayed_part(self.engine.design, 0)), sun)
         with patch.object(self.engine, 'pack_design', side_effect=ValueError('transport budget')):
             with self.assertRaisesRegex(ValueError, 'transport budget'):
                 self.engine.call('generate', dict(family='wolfrom', parameters={}))
         self.assertEqual(self.engine.__dict__, state)
+        self.assertIs(surface(displayed_part(self.engine.design, 0)), sun)
         self.assertEqual(self.engine.call('project', dict(design_id=accepted['design_id']))['project']['family'], 'wolfrom')
         self.assertEqual(self.engine.query, query)
         with patch.object(web, '_engine', self.engine):
@@ -174,7 +179,8 @@ class WolfromWebTests(unittest.TestCase):
         if not node: self.skipTest('Node.js is required for JS state regressions')
         result = self.source()
         result.pop('parts')
-        fixture = dict(schema=web.schema('wolfrom'), previous_schema=web.schema('parallel'), design=result)
+        fixture = dict(schema=web.schema('wolfrom'), previous_schema=web.schema('parallel'), design=result,
+                       drives={family: web.schema(family) for family in ('planetary', 'cycloidal', 'harmonic')})
         process = subprocess.run([node, '--experimental-vm-modules', str(ROOT/'tests/webapp_wolfrom_state.mjs')],
                                  cwd=ROOT, input=json.dumps(fixture), capture_output=True, text=True, timeout=30)
         self.assertEqual(process.returncode, 0, process.stdout+'\n'+process.stderr)

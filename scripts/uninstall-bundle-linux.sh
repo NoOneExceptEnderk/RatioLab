@@ -22,7 +22,16 @@ desktop_file=$data_home/applications/local.solidcraft.reducers.desktop
 remove_launcher() {
     if [ -f "$1" ] && grep -F -- "$installation/" "$1" >/dev/null 2>&1; then rm -- "$1"; fi
 }
-if [ "$stage_only" = 0 ]; then remove_launcher "$desktop_file"; fi
+if [ "$stage_only" = 0 ] && [ -f "$desktop_file" ] && grep -F -- "$installation/" "$desktop_file" >/dev/null; then
+    mime=$data_home/mime/packages/local.solidcraft.reducers.xml
+    if [ -f "$mime" ] && grep -Fq 'type="application/x-ratiolab-project"' "$mime"; then
+        rm -- "$mime"
+        if command -v update-mime-database >/dev/null 2>&1; then
+            update-mime-database "$data_home/mime" || true
+        fi
+    fi
+    remove_launcher "$desktop_file"
+fi
 if [ "$stage_only" = 0 ] && command -v xdg-user-dir >/dev/null 2>&1; then
     desktop=$(xdg-user-dir DESKTOP)
     case "$desktop" in /*) remove_launcher "$desktop/RatioLab.desktop" ;; esac

@@ -3,15 +3,26 @@
 // Material map and tangent-frame normal transport follow preview3d.py and
 // website/assets/mechanism.js. All rigid poses come from the canonical worker.
 import {dragMode} from './controls.js';
+import {UI_CATALOG} from './ui-catalog.js';
+const finishes = UI_CATALOG.themes.matte.map(([pattern,color])=>[new RegExp(pattern,'i'),color]);
+function matteColor(part,matrix) {
+  const key = `${part.role ?? 'gear'}:${part.name}`;
+  const color=finishes.find(([pattern])=>pattern.test(key))[1];
+  return matrix ? matrix.map(row=>row.reduce((sum,c,i)=>sum+c*color[i],0)) : color;
+}
 const VERTEX = `
 precision highp float;
 attribute vec3 aPosition, aNormal, aMaterial;
 uniform mat4 uModel;
+uniform mat4 uPlacement;
+uniform vec4 uStretchStart, uStretchAxis;
+uniform float uPlacing;
 uniform vec3 uCenter, uProjection, uExplode, uFlexCenter;
 uniform vec2 uOrbit;
 uniform float uSection, uSectionY, uRoll;
 uniform vec4 uFlexShape, uFlexBody, uArcFirst, uArcSecond;
-varying vec3 vNormal, vWorld;
+uniform mat4 uFlexFrame;
+varying vec3 vNormal, vWorld, vRestPosition;
 vec3 camera(vec3 p){
  float c=cos(uOrbit.x),s=sin(uOrbit.x),a=cos(uOrbit.y),b=sin(uOrbit.y);
  vec3 q=vec3(c*p.x-s*p.y,s*p.x+c*p.y,p.z);
@@ -46,6 +57,7 @@ vec2 waveFrame(float u,float d,float w,float flex,float wave,out vec2 tangent){
  return mix((uFlexBody.x+d)*vec2(cu,su),E,w);
 }
 void main(){
+ vRestPosition=aPosition;
  if(uSection==3.0){
   vec3 n=camera(vec3(0,1,0));
   float z=(uSectionY-uCenter.y-dot(n.xy,aPosition.xy/uProjection.xy))/n.z;
@@ -55,33 +67,69 @@ void main(){
  }
  vec3 p=aPosition,nn=aNormal;
  if(uFlexBody.w>0.5){
+  vec3 x=uFlexFrame[0].xyz,y=uFlexFrame[1].xyz,q=p-uFlexFrame[3].xyz-uFlexCenter;
   vec2 oldT,newT;
-  p.xy=waveFrame(aMaterial.x,aMaterial.y,aMaterial.z,uFlexShape.x,uFlexShape.y,newT)+uFlexCenter.xy;
+  vec2 target=waveFrame(aMaterial.x,aMaterial.y,aMaterial.z,uFlexShape.x,uFlexShape.y,newT);
+  vec2 delta=target-vec2(dot(q,x),dot(q,y));
+  p+=delta.x*x+delta.y*y;
   if(uSection!=2.0){
    waveFrame(aMaterial.x,aMaterial.y,aMaterial.z,0.0,0.0,oldT);
    vec2 oldN=vec2(oldT.y,-oldT.x),newN=vec2(newT.y,-newT.x);
-   nn.xy=dot(nn.xy,oldT)*newT+dot(nn.xy,oldN)*newN;
+   vec2 local=vec2(dot(nn,x),dot(nn,y));
+   vec2 change=dot(local,oldT)*newT+dot(local,oldN)*newN-local;
+   nn+=change.x*x+change.y*y;
   }
  }
- vWorld=(uModel*vec4(p,1.0)).xyz+uExplode;
+ vWorld=(uModel*vec4(p,1.0)).xyz;
+ nn=mat3(uModel)*nn;
+ if(uPlacing>0.5){
+  if(uStretchStart.w>0.0){
+   float t=dot(vWorld-uStretchStart.xyz,uStretchAxis.xyz)/uStretchStart.w;
+   vWorld+=uStretchAxis.xyz*uStretchAxis.w*clamp(t,0.0,1.0);
+  }
+  vWorld=(uPlacement*vec4(vWorld,1.0)).xyz;
+  nn=mat3(uPlacement)*nn;
+ }
+ vWorld+=uExplode;
  vec3 cp=camera(vWorld-uCenter);
- vNormal=camera(mat3(uModel)*nn);
+ vNormal=camera(nn);
  gl_Position=vec4(cp.x*uProjection.x,cp.y*uProjection.y,uSection==2.0?0.0:-cp.z*uProjection.z,1.0);
 }`;
 const FRAGMENT = `
 precision highp float;
 uniform vec3 uColor;
-uniform float uSection, uSectionY, uSelected, uPicking, uOpacity;
+uniform float uSection, uSectionY, uSelected, uPicking, uOpacity, uMatte;
 uniform vec3 uSelectionColor;
-varying vec3 vNormal, vWorld;
+uniform vec3 uMarkerOrigin;
+uniform vec4 uMarkerDot, uMarkerEnds, uMarkerDirection, uMarkerPlane;
+varying vec3 vNormal, vWorld, vRestPosition;
+float slotInset(vec3 p, float along, vec2 span){
+ if(span.x>=span.y) return 0.0;
+ return 1.0-length(p-clamp(along,span.x,span.y)*uMarkerDirection.xyz)/uMarkerDirection.w;
+}
+float markerShade(){
+ vec3 p=vRestPosition-uMarkerOrigin;
+ if(uMarkerPlane.w<=0.0 || abs(dot(p,uMarkerPlane.xyz))>uMarkerPlane.w) return 1.0;
+ float inset=0.0;
+ if(uMarkerDot.w>0.0) inset=max(inset,1.0-length(vRestPosition-uMarkerDot.xyz)/uMarkerDot.w);
+ if(uMarkerDirection.w>0.0){
+  float along=dot(p,uMarkerDirection.xyz);
+  inset=max(inset,max(slotInset(p,along,uMarkerEnds.xy),slotInset(p,along,uMarkerEnds.zw)));
+ }
+ return 1.0-0.67*smoothstep(0.0,0.22,inset);
+}
 void main(){
  if((uSection==1.0 && vWorld.y>uSectionY)||(uSection==2.0 && vWorld.y>=uSectionY))discard;
  vec3 n=normalize(vNormal);
  float d=max(dot(n,normalize(vec3(-0.35,-0.25,1.0))),0.0);
+ float light=0.48+0.52*d;
+ if(uMatte>0.5) light=0.41+0.57*max(0.0,dot(n.z<0.0 ? -n : n,normalize(vec3(-0.43,0.67,0.67))));
  vec3 color=mix(uColor,uSelectionColor,uSelected*0.65);
- gl_FragColor=vec4(color*(uPicking>0.5?1.0:uSection==3.0?0.85:0.48+0.52*d),uOpacity);
+ float shade=(uPicking<0.5 && uSection<2.0) ? markerShade() : 1.0;
+ gl_FragColor=vec4(color*(uPicking>0.5?1.0:uSection==3.0?0.85:light)*shade,uOpacity);
 }`;
 export const identityMatrix = () => [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
+const cross = ([x,y,z],[a,b,c]) => [y*c-z*b,z*a-x*c,x*b-y*a];
 // Exact inverse of camera() and uProjection in VERTEX. The near plane is
 // camera z=+4r because gl_Position.z=-camera.z/(4r).
 export function cameraRay({yaw,pitch,center,radius,zoom,width,height}, x, y) {
@@ -100,6 +148,31 @@ export const cubeFaces = [
   ['Back',[0,1,0],[-1,0,0],[0,0,1]],['Front',[0,-1,0],[1,0,0],[0,0,1]],
   ['Top',[0,0,1],[1,0,0],[0,1,0]],['Bottom',[0,0,-1],[1,0,0],[0,-1,0]]
 ];
+// Message keys for the negative and positive ends of X, Y and Z. The DOM
+// translator handles each face separately, distinguishing Back from navigation.
+const cubeFaceKeys = [
+  ['Left face','Right face'],['Front face','Back face'],['Bottom face','Top face']
+];
+function fitCubeLabel(text,polygon,{width,height}) {
+  const [[x0,y0],[x1,y1],[x2,y2],[x3,y3]]=polygon;
+  const x=(x0+x2)/2,y=(y0+y2)/2;
+  const ux=x1-x0,uy=y1-y0,vx=x3-x0,vy=y3-y0;
+  // Keep the text box between both pairs of projected edges. 1.5 central
+  // tiles span 93% of a face, leaving a small margin around the lettering.
+  const area=1.5*Math.abs(ux*vy-uy*vx);
+  const fit=angle=>{
+    const c=Math.cos(angle),s=Math.sin(angle);
+    const span=(dx,dy)=>Math.abs(dx*c+dy*s)*height+Math.abs(dy*c-dx*s)*width;
+    return Math.min(1,area/Math.max(span(ux,uy),span(vx,vy)));
+  };
+  let angle=0,scale=fit(0);
+  if (scale<.8) {
+    // Perpendicular to the projected face normal there is no foreshortening.
+    angle=Math.atan((58-x)/(y-58)) || 0;
+    scale=fit(angle);
+  }
+  text.setAttribute('transform',`translate(${x} ${y}) rotate(${angle*180/Math.PI}) scale(${scale})`);
+}
 export function viewOrientation([x,y,z]) {
   return {yaw:(x || y ? Math.atan2(-x,-y) : 0)||0,pitch:-Math.acos(Math.max(-1,Math.min(1,z/Math.hypot(x,y,z))))||0};
 }
@@ -128,15 +201,47 @@ export function hitCube(patches,x,y) {
   })?.direction;
 }
 
+// Intersect the two projected line families with the window, rather than
+// expanding a world-space square without bound at grazing camera angles.
+function gridPaths(width,height,origin,u,v) {
+  const paths = ['',''];
+  for (const [[dx,dy],step] of [[u,v],[v,u]]) {
+    const length = Math.hypot(dx,dy);
+    if (length < 1e-6) continue;
+    const nx = -dy/length, ny = dx/length;
+    let spacing = Math.abs(nx*step[0]+ny*step[1]);
+    if (spacing < 1e-5) continue;
+    spacing *= 2**Math.max(0,Math.ceil(Math.log2(9/spacing)));
+    const offset = nx*origin[0]+ny*origin[1];
+    const corners = [0,nx*width,ny*height,nx*width+ny*height];
+    const first = Math.ceil((Math.min(...corners)-offset)/spacing);
+    const last = Math.floor((Math.max(...corners)-offset)/spacing);
+    for (let i=first;i<=last;i++) {
+      const d = offset+i*spacing;
+      let a,b,c,e;
+      if (Math.abs(ny)<1e-10) [a,b,c,e] = [d/nx,0,d/nx,height];
+      else if (Math.abs(nx)<1e-10) [a,b,c,e] = [0,d/ny,width,d/ny];
+      else {
+        const x=d/nx, xx=(d-ny*height)/nx;
+        a = Math.max(0,Math.min(x,xx)); c = Math.min(width,Math.max(x,xx));
+        b = (d-nx*a)/ny; e = (d-nx*c)/ny;
+      }
+      paths[Number(i%5===0)] += `M${a.toFixed(2)},${b.toFixed(2)}L${c.toFixed(2)},${e.toFixed(2)}`;
+    }
+  }
+  return paths;
+}
+
 export class ModelViewer extends EventTarget {
   constructor(canvas, {guides = true, frameExplosion = false, measurementOverlay = null} = {}) {
     super(); this.canvas = canvas; this.meshes = []; this.design = null; this.frame = null;
     this.selected = new Set(); this.hidden = new Set(); this.supports = false; this.housing = false;
+    this.phaseMarks = 'both';
     this.explosion = 0; this.section = false; this.yaw = -35*Math.PI/180; this.pitch = -55*Math.PI/180; this.zoom = 1; this.panOffset=[0,0,0]; this.panMode=false;
     this.center = this.assembledCenter = [0,0,0]; this.radius = this.explodedRadius = 30; this.lost = false; this.disposed = false; this.captureBusy = false;
     this.zoomSpeed = 1; this.rotationSpeed = 1; this.invertZoom = false;
     this.mouseNavigation='ratiolab';this.selectionColor=[0.98,0.65,0.30];this.gridColor=null;this.managedShortcuts=false;
-    this.guides = guides;
+    this.guides = guides; this.workspacePlane = false;
     this.frameExplosion = frameExplosion;
     this.measurementOverlay = measurementOverlay;
     this.measurementPoints = [];
@@ -183,6 +288,13 @@ export class ModelViewer extends EventTarget {
     }, {signal});
     if (guides) this.installCube();
     this.resizeObserver = new ResizeObserver(() => this.render()); this.resizeObserver.observe(canvas);
+    if (guides) {
+      const plane = document.getElementById('workspace-grid');
+      if (plane) this.resizeObserver.observe(plane);
+      canvas.parentElement?.closest('.model-workspace')?.addEventListener('scroll',()=>{
+        if (this.workspacePlane) this.updateGuides(canvas.clientWidth,canvas.clientHeight);
+      },{signal,passive:true});
+    }
   }
   initialize() {
     const gl = this.gl, shaders = []; let program;
@@ -196,7 +308,7 @@ export class ModelViewer extends EventTarget {
       this.program = program; this.attributes = {};
       for (const name of ['aPosition','aNormal','aMaterial']) this.attributes[name] = gl.getAttribLocation(program,name);
       this.uniforms = {};
-      for (const name of ['uModel','uCenter','uProjection','uOrbit','uRoll','uExplode','uColor','uSection','uSectionY','uSelected','uSelectionColor','uFlexShape','uFlexBody','uArcFirst','uArcSecond','uFlexCenter','uPicking','uOpacity']) this.uniforms[name] = gl.getUniformLocation(program,name);
+      for (const name of ['uModel','uPlacement','uPlacing','uStretchStart','uStretchAxis','uCenter','uProjection','uOrbit','uRoll','uExplode','uColor','uSection','uSectionY','uSelected','uSelectionColor','uFlexShape','uFlexBody','uArcFirst','uArcSecond','uFlexCenter','uFlexFrame','uPicking','uOpacity','uMatte','uMarkerDot','uMarkerOrigin','uMarkerEnds','uMarkerDirection','uMarkerPlane']) this.uniforms[name] = gl.getUniformLocation(program,name);
       gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.clearColor(0,0,0,0);
     } catch (error) { if (program) gl.deleteProgram(program); throw error; }
     finally { for (const shader of shaders) gl.deleteShader(shader); }
@@ -225,17 +337,29 @@ export class ModelViewer extends EventTarget {
     this.release(); this.meshes = meshes;
     if (this.frame) this.applyFrame(this.frame, false);
   }
-  setDesign(design, {fit = true} = {}) {
+  setDesign(design, {fit = !this.workspacePlane} = {}) {
     if (design.motion.warping_indices?.length) throw Error('This model requires a deformation not supported by this browser renderer.');
-    this.frame = null;
+    this.frame = design.display_frame ?? null;
     this.upload(design);
+    if (!this.toothDetail) this.finishToothReturn();
+    const oldRadius = this.framingRadius;
     if (this.toothDetail) { this.releaseMeshes(this.toothDetail.meshes); this.toothDetail.meshes = []; }
     this.design = design; this.selected.clear(); this.hidden.clear();
+    if (!design.stages) this.setStageView();
     this.updateFraming();
-    if (fit) this.zoom = 1;
+    if (fit) { this.zoom = 1; this.panOffset = [0,0,0]; }
+    else if (!this.toothDetail) {
+      // clear() releases the meshes but keeps the last framing through worker retries.
+      const ratio = this.framingRadius / oldRadius;
+      this.panOffset = this.panOffset.map(v=>v*ratio);
+    }
     this.render();
   }
-  clear() { this.leaveToothDetail(false); this.release(); this.design = this.frame = null; this.selected.clear(); this.hidden.clear(); this.render(); }
+  clear() {
+    this.finishToothReturn(); this.leaveToothDetail(false); this.release();
+    this.design = this.frame = null; this.setStageView();
+    this.selected.clear(); this.hidden.clear(); this.render();
+  }
   showToothDetail(data, reset=false) {
     const previous = this.toothDetail;
     const start = this.cameraSnapshot();
@@ -256,10 +380,17 @@ export class ModelViewer extends EventTarget {
     return {angles:[this.yaw,this.pitch,this.roll],zoom:this.zoom,center:this.cameraCenter,radius:this.cameraRadius};
   }
   interruptToothCamera() {
+    this.toothReturn = null;
     if (!this.toothAnimation) return;
     cancelAnimationFrame(this.toothAnimation); this.toothAnimation=0;
     this.zoom*=this.framingRadius/this.cameraRadius;
     this.transitionRadius=null;
+  }
+  finishToothReturn() {
+    const camera = this.toothReturn;
+    if (!camera) return;
+    this.interruptToothCamera();
+    Object.assign(this,camera);
   }
   animateToothCamera(start,end) {
     this.interruptToothCamera();
@@ -276,7 +407,7 @@ export class ModelViewer extends EventTarget {
     const tick=time=>{
       const fraction=Math.max(0,Math.min(1,(time-initial)/350));
       if (fraction===1) {
-        this.toothAnimation=0;apply(end);this.transitionRadius=null;return;
+        this.toothAnimation=0;this.toothReturn=null;apply(end);this.transitionRadius=null;return;
       }
       const t=fraction*fraction*fraction*(10+fraction*(-15+6*fraction));
       const interpolate=(a,b)=>a+(b-a)*t;
@@ -300,7 +431,10 @@ export class ModelViewer extends EventTarget {
     this.interruptToothCamera();
     this.releaseMeshes(detail.meshes); this.toothDetail = null;
     Object.assign(this,detail.camera);
-    if (animate) this.animateToothCamera(start,this.cameraSnapshot());
+    if (animate) {
+      this.animateToothCamera(start,this.cameraSnapshot());
+      if (this.toothAnimation) this.toothReturn = detail.camera;
+    }
     else if (render) this.render();
   }
   applyFrame(frame, render = true) {
@@ -316,10 +450,35 @@ export class ModelViewer extends EventTarget {
     this.frame = frame; if (render) this.render();
   }
   passesFilters(part) { return (part.role !== 'support' || this.supports) && (part.role !== 'housing' || this.housing); }
-  isVisible(part) { return !this.hidden.has(part.index) && this.passesFilters(part); }
+  setStageView(active,assembly,previous,next) {
+    const rows=this.design?.analysis?.stage_chain?.stages;
+    this.stagePreview=null;
+    this.stageFocus=null; this.stageGhosts=new Set(); this.stageHighlight=null;
+    if (!rows?.[active] || rows.length<2) return;
+    const focus=new Set(rows[active].part_indices);
+    if (assembly) { this.stageHighlight=focus; return; }
+    this.stageFocus=focus;
+    for (const row of [previous && rows[active-1],next && rows[active+1]]) {
+      if (row) for (const index of row.part_indices) this.stageGhosts.add(index);
+    }
+  }
+  // Resolve a pointer against the projected orthogonal axes of the incoming
+  // shaft. This works for bevel and skew axes as well as an XY placement.
+  stageOrbit(row,width,height) {
+    const {origin,direction:axis}=row.input;
+    const arm=(row.roll_handle ?? row.handle).map((v,i)=>v-origin[i]), normal=cross(axis,arm);
+    const point=v=>this.projectPoint(v,width,height);
+    const [x,y]=point(origin);
+    const offset=v=>point(origin.map((o,i)=>o+v[i])).map((n,i)=>n-[x,y][i]);
+    const [a,b]=offset(arm),[c,d]=offset(normal), det=a*d-b*c;
+    if (Math.abs(det)<.01 || Math.abs(this.projectVector(axis)[2])<.025) return null;
+    return {origin,axis,x,y,a,b,c,d,
+      delta:(px,py)=>Math.atan2((a*(py-y)-b*(px-x))/det,(d*(px-x)-c*(py-y))/det)};
+  }
+  isVisible(part) { return (!this.stageFocus || this.stageFocus.has(part.index)) && !this.hidden.has(part.index) && this.passesFilters(part); }
   setVisibility(index, visible) { if (visible) this.hidden.delete(index); else this.hidden.add(index); this.render(); }
   setSelection(indices) { this.selected = new Set(indices); this.render(); }
-  get framingCenter() { return this.toothDetail?.target ?? this.center; }
+  get framingCenter() { return this.toothDetail?.target ?? (this.design?.stages && !this.explosion ? this.assembledCenter : this.center); }
   get cameraCenter() { return this.framingCenter.map((v,i)=>v+this.panOffset[i]); }
   get explosionScale() {
     const view = Number(this.supports) + 2 * Number(this.housing);
@@ -330,6 +489,7 @@ export class ModelViewer extends EventTarget {
   get cameraRadius() { return this.transitionRadius ?? this.framingRadius; }
   get framingRadius() {
     if (this.toothDetail) return this.toothDetail.radius;
+    if (this.design?.stages && !this.explosion) return this.radius;
     return this.frameExplosion ? this.explodedRadius : this.radius + this.explosionScale * (this.explodedRadius - this.radius);
   }
   panBy(dx,dy) {
@@ -364,6 +524,21 @@ export class ModelViewer extends EventTarget {
   installCube() {
     const cube=document.getElementById('viewport-cube');if (!cube) return;
     this.cube=cube;const signal=this.events.signal;let drag=null;
+    // Measure after translation without forcing layout on drag. Observe once:
+    // scaling SVG text can itself change the reported glyph bounds.
+    this.cubeLabels=new Map();
+    this.cubeLabelObserver=new ResizeObserver(entries=>{
+      for (const {target,contentRect} of entries) {
+        this.cubeLabelObserver.unobserve(target);
+        fitCubeLabel(target,this.cubeLabels.get(target),contentRect);
+      }
+    });
+    const measureLabels=()=>{
+      for (const text of this.cubeLabels.keys()) this.cubeLabelObserver.observe(text);
+    };
+    document.addEventListener('ratiolab-language-change',measureLabels,{signal});
+    document.fonts?.addEventListener('loadingdone',measureLabels,{signal});
+    signal.addEventListener('abort',()=>this.cubeLabelObserver.disconnect());
     const point=event=>{const r=cube.getBoundingClientRect();return [(event.clientX-r.left)*116/r.width,(event.clientY-r.top)*116/r.height];};
     cube.addEventListener('pointerdown',event=>{
       if (event.button!==0 || this.captureBusy) return;
@@ -398,12 +573,24 @@ export class ModelViewer extends EventTarget {
     if (!this.cube) return;
     const key=JSON.stringify([this.yaw,this.pitch]);if(this.cubeCache===key)return;this.cubeCache=key;
     const ns='http://www.w3.org/2000/svg',fragment=document.createDocumentFragment();
+    this.cubeLabelObserver.disconnect();
+    this.cubeLabels.clear();
     for (const {name,polygon,direction,central,shade} of cubePatches(p=>this.projectVector(p))) {
       const tile=document.createElementNS(ns,'polygon');tile.setAttribute('points',polygon.map(p=>p.join(',')).join(' '));
       tile.style.setProperty('--shade',shade);tile.setAttribute('class','cube-tile');
-      const title=document.createElementNS(ns,'title');title.textContent=direction.filter(v=>v!==0).length===1 ? name : direction.map((v,i)=>v ? (i===0 ? v>0?'Right':'Left' : i===1 ? v>0?'Back':'Front' : v>0?'Top':'Bottom') : '').filter(Boolean).join(' / ');
+      const title=document.createElementNS(ns,'title');
+      title.textContent=direction.map((v,i)=>v && cubeFaceKeys[i][v>0?1:0]).filter(Boolean).join(' / ');
       tile.append(title);fragment.append(tile);
-      if (central) { const text=document.createElementNS(ns,'text');text.setAttribute('x',polygon.reduce((sum,p)=>sum+p[0],0)/4);text.setAttribute('y',polygon.reduce((sum,p)=>sum+p[1],0)/4);text.textContent=name.toUpperCase();fragment.append(text); }
+      // Nearly edge-on faces retain all nine hit regions and titles.
+      if (central && shade>=.3) {
+        const text=document.createElementNS(ns,'text');
+        text.textContent=name.toUpperCase();
+        this.cubeLabels.set(text,polygon);
+      }
+    }
+    for (const text of this.cubeLabels.keys()) {
+      fragment.append(text);
+      this.cubeLabelObserver.observe(text);
     }
     this.cube.replaceChildren(fragment);
   }
@@ -411,7 +598,8 @@ export class ModelViewer extends EventTarget {
     if (!this.design) return;
     // Individual visibility is an inspection aid. Keep the workspace camera
     // framed on the same support/housing scene while isolating components.
-    const visible = this.design.parts.filter(part => this.frameExplosion ? this.passesFilters(part) : this.isVisible(part));
+    const visible = this.design.parts.filter(part => this.stageFocus ? this.stageFocus.has(part.index) :
+      this.frameExplosion ? this.passesFilters(part) : this.isVisible(part));
     if (!visible.length) return;
     const minimum = [Infinity,Infinity,Infinity], maximum = [-Infinity,-Infinity,-Infinity];
     for (const part of visible) for (let i=0;i<3;i++) {
@@ -473,6 +661,19 @@ export class ModelViewer extends EventTarget {
     const [x,y] = this.projectVector(point.map((value,i) => value-center[i]));
     return [width/2+x*scale,height/2-y*scale];
   }
+  wheelAngle(origin,point,width,height,radius) {
+    // Invert the projected XY basis at the stage plane. This also handles
+    // roll and the reversed handedness of a view from below.
+    if (Math.abs(Math.cos(this.pitch)) < .22) return null;
+    const [cx,cy] = this.projectPoint(origin,width,height);
+    const [ux,uy] = this.projectVector([1,0,0]), [vx,vy] = this.projectVector([0,1,0]);
+    const scale = .43*this.zoom*Math.min(width,height)/this.cameraRadius;
+    const det = (ux*vy-uy*vx)*scale;
+    const dx = point[0]-cx, dy = cy-point[1];
+    const x = (dx*vy-dy*vx)/det, y = (dy*ux-dx*uy)/det;
+    if (!Number.isFinite(x+y) || Math.hypot(x,y) < radius*.06) return null;
+    return (Math.atan2(y,x)*180/Math.PI+360)%360;
+  }
   setMeasurementPoints(points) {
     this.measurementPoints = [...points];
     this.measurementPose = points.length ? {frame:this.frame,section:this.section,explosion:this.explosion,design:this.design} : null;
@@ -504,29 +705,68 @@ export class ModelViewer extends EventTarget {
   explosionOffset(part, scale = this.explosionScale) {
     return (part.explosion_offset_mm ?? [0,0,0]).map(value => value * scale);
   }
+  get groundZ() {
+    if (this.stageFocus) return Math.min(...[...this.stageFocus].map(i=>this.design.parts[i].bounds_mm.minimum[2]));
+    const scale=this.explosionScale;
+    let bottom=Infinity;
+    for (const part of this.design?.parts ?? []) {
+      if (this.isVisible(part)) bottom=Math.min(bottom,part.bounds_mm.minimum[2]+scale*(part.explosion_offset_mm?.[2] ?? 0));
+    }
+    return bottom === Infinity ? (this.visibleBounds ?? this.design?.bounds_mm)?.minimum[2] : bottom;
+  }
+  get staticExplosion() {
+    // Mixed stages translate as rigid groups along Z, preserving their motion axes.
+    return this.explosion > 0 && !(this.design?.family === 'planetary' && this.design.values?.variant === 'mixed');
+  }
   pickState(clientX,clientY) {
     if (!this.design || this.lost || this.captureBusy) throw Error('The preview is unavailable for picking.');
     const rect=this.canvas.getBoundingClientRect(), visible=this.meshes.filter(m=>this.isVisible(m.part));
     const state={yaw:this.yaw,pitch:this.pitch,zoom:this.zoom,center:this.cameraCenter,radius:this.cameraRadius,width:this.canvas.width,height:this.canvas.height};
-    const identity = identityMatrix();
-    const payload={...cameraRay(state,2*(clientX-rect.left)/rect.width-1,1-2*(clientY-rect.top)/rect.height),visible_indices:visible.map(m=>m.part.index),matrices:visible.map(m=>({index:m.part.index,matrix:this.explosion ? identity : [...m.matrix]})),explosion_offsets:visible.map(m=>({index:m.part.index,offset:this.explosionOffset(m.part)})),animated:!this.explosion && visible.some(m=>m.deformation || m.matrix.some((v,i)=>v!==identity[i]))};
-    if (this.section) payload.section_y=this.center[1];
+    const identity = identityMatrix(), frozen = this.staticExplosion;
+    const payload={
+      ...cameraRay(state,2*(clientX-rect.left)/rect.width-1,1-2*(clientY-rect.top)/rect.height),
+      visible_indices:visible.map(m=>m.part.index),
+      matrices:visible.map(m=>({index:m.part.index,matrix:frozen ? identity : [...m.matrix]})),
+      explosion_offsets:visible.map(m=>({index:m.part.index,offset:this.explosionOffset(m.part)})),
+      animated:!frozen && visible.some(m=>m.deformation || m.matrix.some((v,i)=>v!==identity[i]))
+    };
+    if (this.section) payload.section_y=(this.stageFocus ? this.assembledCenter : this.center)[1];
     return {payload,key:JSON.stringify([state,rect.left,rect.top,rect.width,rect.height,payload.visible_indices,payload.matrices,payload.explosion_offsets,payload.section_y,visible.map(m=>m.deformation)])};
   }
   updateGuides(width,height) {
-    const grid = document.getElementById('viewport-grid');
+    const grid = document.getElementById(this.workspacePlane ? 'workspace-grid' : 'viewport-grid');
     if (!grid) return;
-    const cache = JSON.stringify([width,height,this.center,this.panOffset,this.cameraRadius,this.yaw,this.pitch,this.zoom,!!this.design,this.gridColor,!!this.toothDetail]);
+    const plane = this.workspacePlane && grid.getBoundingClientRect();
+    const stage = plane && (this.canvas.parentElement ?? this.canvas).getBoundingClientRect();
+    const x = plane ? stage.left-plane.left : 0, y = plane ? stage.top-plane.top : 0;
+    const w = plane ? plane.width : width, h = plane ? plane.height : height;
+    const bounds = this.visibleBounds ?? this.design?.bounds_mm;
+    const ground = this.groundZ;
+    const cache = JSON.stringify([this.workspacePlane,x,y,w,h,width,height,bounds,ground,this.center,this.panOffset,this.cameraRadius,this.yaw,this.pitch,this.roll,this.zoom,!!this.design,this.gridColor,!!this.toothDetail]);
     if (cache === this.guideCache) return; this.guideCache = cache;
     const ns = 'http://www.w3.org/2000/svg', element = (name,attrs) => {
       const el = document.createElementNS(ns,name); for (const [key,value] of Object.entries(attrs)) el.setAttribute(key,String(value)); return el;
     };
-    grid.replaceChildren(); grid.setAttribute('viewBox',`0 0 ${width} ${height}`);
+    const lines = grid.querySelector('g') ?? grid;
+    lines.replaceChildren(); grid.setAttribute('viewBox',`0 0 ${w} ${h}`);
     if (this.design && !this.toothDetail) {
-      const bounds=this.visibleBounds ?? this.design.bounds_mm;
       const span=Math.max(bounds.maximum[0]-bounds.minimum[0],bounds.maximum[1]-bounds.minimum[1],10);
       let step=10**Math.floor(Math.log10(span/8)); if (span/step>16) step*=2;
-      const extent=Math.ceil(span*.7/step)*step, ground=bounds.minimum[2]-Math.max(.5,span*.025);
+      const extent=Math.ceil(span*.7/step)*step;
+      if (plane) {
+        const [cx,cy] = this.center;
+        const point = p => {
+          const [px,py] = this.projectPoint(p,width,height);
+          return [px+x,py+y];
+        };
+        const origin = point([cx,cy,ground]);
+        const [u,v] = [[cx+step,cy,ground],[cx,cy+step,ground]].map(p=>point(p).map((a,i)=>a-origin[i]));
+        const [mx,my] = point(this.center);
+        this.wave = {x:mx,y:my,reach:Math.hypot(Math.max(mx,w-mx),Math.max(my,h-my)/.82)};
+        const paths = gridPaths(w,h,origin,u,v);
+        for (const d of paths) lines.append(element('path',{d,fill:'none','stroke-width':1.12}));
+        return;
+      }
       let path='';
       for (let j=-Math.round(extent/step);j<=Math.round(extent/step);j++) {
         const off=j*step,cx=this.center[0],cy=this.center[1];
@@ -565,7 +805,10 @@ export class ModelViewer extends EventTarget {
 
   render({indices = null, nominal = false, picking = false} = {}) {
     if (this.lost || this.disposed || !this.program) return;
-    const gl = this.gl, canvas = this.canvas, rect = canvas.getBoundingClientRect(), dpr = Math.min(2,globalThis.devicePixelRatio || 1);
+    // The entrance scales the composited bitmap, never the projection or its
+    // backing buffer. The untransformed stage provides the actual pixel size.
+    const gl = this.gl, canvas = this.canvas, dpr = Math.min(2,globalThis.devicePixelRatio || 1);
+    const rect = (this.workspacePlane && canvas.parentElement || canvas).getBoundingClientRect();
     const width = Math.max(1,Math.round(rect.width*dpr)), height = Math.max(1,Math.round(rect.height*dpr));
     if (!picking && (canvas.width !== width || canvas.height !== height)) { canvas.width = width; canvas.height = height; }
     gl.viewport(0,0,width,height); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT); gl.useProgram(this.program);
@@ -575,18 +818,22 @@ export class ModelViewer extends EventTarget {
     if (!picking) {
       if (this.guides !== false) this.updateGuides(rect.width,rect.height);
       if (!nominal && !this.captureBusy && this.measurementOverlay) this.updateMeasurementOverlay(rect.width,rect.height);
+      if (!nominal && !this.captureBusy) this.wheelGuide?.draw(rect.width,rect.height);
+      if (!nominal && !this.captureBusy) this.drawStageHandle?.(rect.width,rect.height);
       this.renderCube();
     }
     gl.uniform1f(u.uPicking,Number(picking));
+    const matte = this.workspacePlane && !picking && !nominal && !detail;
+    gl.uniform1f(u.uMatte,Number(matte));
     gl.uniform3fv(u.uCenter,nominal ? this.assembledCenter : this.cameraCenter);
     gl.uniform2f(u.uOrbit,camera.yaw,camera.pitch); gl.uniform1f(u.uRoll,camera.roll);
     gl.uniform3f(u.uProjection,scale/Math.max(1,aspect),scale*Math.min(1,aspect),1/(radius*4));
     gl.uniform3fv(u.uSelectionColor,this.selectionColor);
     const section = !nominal && !detail && this.section;
     const capVisible = section && Math.abs(Math.cos(this.yaw)*Math.sin(this.pitch)) > 1e-6;
-    gl.uniform1f(u.uSection,section ? 1 : 0); gl.uniform1f(u.uSectionY,this.center[1]);
+    gl.uniform1f(u.uSection,section ? 1 : 0); gl.uniform1f(u.uSectionY,(this.stageFocus ? this.assembledCenter : this.center)[1]);
     const selected = indices && new Set(indices);
-    const exploded = !nominal && !detail && this.explosion > 0, identity = (exploded || detail) && identityMatrix();
+    const identity = !nominal && (detail || this.staticExplosion) && identityMatrix();
     // Explicit export indices can include hidden support and housing parts.
     const meshes = this.meshes.filter(({part}) =>
       (selected ? selected.has(part.index) : detail && part.index===detail.index || this.isVisible(part)) &&
@@ -597,6 +844,9 @@ export class ModelViewer extends EventTarget {
       passes = [{meshes:meshes.filter(({part})=>!detail.occluded.has(part.index))},
         {meshes:detail.meshes,ghost:true,overlay:true,opacity:.32},
         {meshes:context,depthOnly:true},{meshes:context,ghost:true,opacity:.25}];
+    } else if (this.stageFocus && !nominal && !picking) {
+      const ghosts=this.meshes.filter(({part})=>this.stageGhosts.has(part.index) && this.passesFilters(part) && !this.hidden.has(part.index));
+      passes.push({meshes:ghosts,depthOnly:true},{meshes:ghosts,ghost:true,opacity:.23});
     } else if (this.contextOpacity !== null && this.selected.size && !nominal && !section) {
       const context = meshes.filter(({part}) => !this.selected.has(part.index));
       const focus = meshes.filter(({part}) => this.selected.has(part.index));
@@ -606,8 +856,6 @@ export class ModelViewer extends EventTarget {
         {meshes:context, depthOnly:true}, {meshes:context, ghost:true}];
       passes.push({meshes:focus, clearDepth:true});
     }
-    const coefficients = this.design?.motion.wave_arc_coefficients ?? [0,0,0,0,0,0,0,0];
-    gl.uniform4fv(u.uArcFirst,coefficients.slice(0,4)); gl.uniform4fv(u.uArcSecond,coefficients.slice(4,8));
     for (const pass of passes) {
       gl.depthMask(!pass.ghost);
       if (pass.clearDepth) gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -621,21 +869,50 @@ export class ModelViewer extends EventTarget {
       for (const mesh of pass.meshes) {
         const part = mesh.part;
         const id=part.index+1;
+        const preview=!nominal && !picking && this.stagePreview;
         gl.uniformMatrix4fv(u.uModel,false,identity || mesh.matrix);
-        gl.uniform3fv(u.uColor,picking ? [id&255,(id>>8)&255,(id>>16)&255].map(value=>value/255) : part.color);
-        gl.uniform1f(u.uSelected,!picking && !nominal && !detail && this.selected.has(part.index) ? 1 : 0);
+        gl.uniform1f(u.uPlacing,preview ? 1 : 0);
+        if(preview){
+          gl.uniformMatrix4fv(u.uPlacement,false,preview.matrices[part.index]);
+          const shaft=preview.stretches.find(s=>s.index===part.index);
+          if(shaft){
+            gl.uniform4f(u.uStretchStart,...shaft.origin,shaft.span);
+            gl.uniform4f(u.uStretchAxis,...shaft.direction,shaft.delta);
+          }else gl.uniform4f(u.uStretchStart,0,0,0,0);
+        }
+        gl.uniform3fv(u.uColor,picking ? [id&255,(id>>8)&255,(id>>16)&255].map(value=>value/255) :
+          matte && part.name ? matteColor(part,this.finishMatrix) : part.color);
+        gl.uniform1f(u.uSelected,!picking && !nominal && !detail && (this.selected.has(part.index) || this.stageHighlight?.has(part.index)) ? 1 : 0);
         gl.uniform3fv(u.uExplode,nominal || detail ? [0,0,0] : this.explosionOffset(part));
-        const flex = identity ? null : mesh.deformation;
+        const flex = identity || (nominal && part.port?.flex) ? null : mesh.deformation;
         gl.uniform4fv(u.uFlexShape,flex ? [angle(flex[0]),angle(flex[1]),flex[2],flex[3]] : [0,0,1,1]);
         gl.uniform4fv(u.uFlexBody,flex ? [flex[4],flex[5],flex[6],1] : [1,1,0,0]);
-        gl.uniform3fv(u.uFlexCenter,[...(part.center ?? [0,0]),0].slice(0,3));
+        if (flex) {
+          const placed = part.port?.flex;
+          const coefficients = placed?.arc_coefficients ?? this.design.motion.wave_arc_coefficients;
+          gl.uniform4fv(u.uArcFirst,coefficients.slice(0,4)); gl.uniform4fv(u.uArcSecond,coefficients.slice(4,8));
+          const frame = placed?.frame;
+          gl.uniformMatrix4fv(u.uFlexFrame,false,frame
+            ? [...frame[1],0,...frame[2],0,...frame[3],0,...frame[0],1] : identityMatrix());
+          gl.uniform3fv(u.uFlexCenter,frame ? [0,0,0] : [...(part.center ?? [0,0]),0].slice(0,3));
+        }
+        const phaseMarks = this.phaseMarks;
+        const markers = !nominal && !picking && !detail && phaseMarks !== 'none' && part.phase_markers;
+        if (markers) {
+          const {dot,origin,axis,ends,plane} = markers;
+          gl.uniform4f(u.uMarkerDot,dot[0],dot[1],dot[2],phaseMarks === 'lines' ? 0 : dot[3]);
+          gl.uniform3fv(u.uMarkerOrigin,origin);
+          gl.uniform4fv(u.uMarkerEnds,ends);
+          gl.uniform4f(u.uMarkerDirection,axis[0],axis[1],axis[2],phaseMarks === 'dimples' ? 0 : axis[3]);
+          gl.uniform4fv(u.uMarkerPlane,plane);
+        } else gl.uniform4f(u.uMarkerPlane,0,0,0,0);
         for (const [channel, attribute] of [['positions','aPosition'],['normals','aNormal'],['material','aMaterial']]) {
           const location = this.attributes[attribute];
           if (mesh.gpu[channel]) { gl.bindBuffer(gl.ARRAY_BUFFER,mesh.gpu[channel]); gl.enableVertexAttribArray(location); gl.vertexAttribPointer(location,3,gl.FLOAT,false,0,0); }
           else { gl.disableVertexAttribArray(location); gl.vertexAttrib3f(location,0,0,0); }
         }
         gl.drawArrays(gl.TRIANGLES,0,part.mesh.vertex_count);
-        if (capVisible) this.renderSectionCap(part.mesh.vertex_count);
+        if (capVisible && !pass.ghost && !pass.depthOnly) this.renderSectionCap(part.mesh.vertex_count);
       }
     }
     gl.colorMask(true,true,true,true);
@@ -646,7 +923,7 @@ export class ModelViewer extends EventTarget {
   partIdFrame(clientX, clientY) {
     // Use an opaque, single-sample target so edge blending and the default
     // canvas antialiasing cannot turn two adjacent IDs into a third one.
-    if (!this.design || this.lost || this.disposed || this.captureBusy || this.section || this.frame) return null;
+    if (!this.design || this.lost || this.disposed || this.captureBusy || this.section || this.frame && !this.design.stages) return null;
     const gl=this.gl, rect=this.canvas.getBoundingClientRect(), dpr=Math.min(2,globalThis.devicePixelRatio || 1);
     const width=Math.round(rect.width*dpr), height=Math.round(rect.height*dpr);
     if (!width || !height) return null;
@@ -695,6 +972,8 @@ export class ModelViewer extends EventTarget {
     if (this.lost || !this.design || this.captureBusy) throw Error('The preview is not available for capture.');
     if (!this.design.parts.some(p => indices ? indices.includes(p.index) : this.isVisible(p))) throw Error('Show at least one exported component before capturing a package preview.');
     this.captureBusy = true; const previous = this.frame, design = this.design;
+    const focus=this.stageFocus;
+    if (focus) { this.stageFocus=null; this.updateFraming(); }
     try {
       this.applyFrame(frame,false); this.render({indices,nominal:true}); await nextFrame();
       if (this.design !== design || this.lost) throw Error('The model changed during preview capture.');
@@ -702,7 +981,7 @@ export class ModelViewer extends EventTarget {
       this.applyFrame(frame,false); this.render({indices,nominal:true}); this.gl.finish();
       const blob = await new Promise((resolve,reject) => this.canvas.toBlob(value => value ? resolve(value) : reject(Error('The browser could not capture the 3D preview.')),'image/png'));
       return new Uint8Array(await blob.arrayBuffer());
-    } finally { this.captureBusy = false; if (this.design === design) { if (previous) this.applyFrame(previous,false); this.render(); } }
+    } finally { this.captureBusy = false; if (this.design === design) { if (focus) { this.stageFocus=focus; this.updateFraming(); } if (previous) this.applyFrame(previous,false); this.render(); } }
   }
   dispose() { this.disposed = true; this.events.abort(); this.resizeObserver.disconnect(); this.leaveToothDetail(false); this.release(); if (this.program) this.gl.deleteProgram(this.program); if (this.sectionQuad) this.gl.deleteBuffer(this.sectionQuad); this.sectionQuad = this.program = this.design = null; }
 }

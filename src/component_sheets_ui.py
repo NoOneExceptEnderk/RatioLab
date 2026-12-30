@@ -12,13 +12,27 @@ import component_sheets as sheets
 from export_feedback import ExportResult
 
 
+GAUGE_PREFIX = 'custom:rd-gauge:'
+
+
 class Editor:
-    def __init__(self, app, index):
+    def __init__(self, app, index, *, transfer=None, transfer_current=None):
         self.app = app
         self.index = index
         self.token = app.document.token
         self.design = app.design
-        self.draft = sheets.draft(self.design, index, getattr(app, 'component_sheets', {}))
+        self.transfer_current = transfer_current
+        metadata = getattr(app, 'component_sheets', {})
+        self.draft = sheets.draft(self.design, index, metadata)
+        # A gauge setup identifies a company row on this revision only. Keep
+        # the previous record intact until Apply, including edited limits.
+        self.key = sheets.component_key(self.design, index)
+        saved = metadata.get('components', {}).get(self.key)
+        self.retired = bool(self.draft['stale'] and saved and any(
+            row['id'].startswith(GAUGE_PREFIX) for row in saved['checks']))
+        if self.retired:
+            self.draft['checks'] = [row for row in self.draft['checks']
+                                    if not row['id'].startswith(GAUGE_PREFIX)]
         self.checks = []
         self.dialog = Gtk.Dialog(title='Component production / inspection sheets', application=app,
             transient_for=app.win, destroy_with_parent=True, css_classes=['reducers'],
@@ -37,7 +51,9 @@ class Editor:
         message = ('Geometry changed. Review the retained fields and limits, then Apply to bind them to this model.'
             if self.draft['stale'] else 'Company fields are saved in this project. Operations and acceptance limits are defined by your company.')
         body.append(Gtk.Label(label=message, xalign=0, wrap=True))
-        stack = Gtk.Stack(vexpand=True)
+        if self.retired:
+            body.append(Gtk.Label(label='Applying will archive the previous sheet with its transferred dimensions. Choose dimensions again in Metrology.', xalign=0, wrap=True))
+        self.stack = stack = Gtk.Stack(vexpand=True)
         body.append(Gtk.StackSwitcher(stack=stack))
         body.append(stack)
         self.company_entries = {}
@@ -61,11 +77,33 @@ class Editor:
         inspection.append(self.add_button)
         self.error = Gtk.Label(xalign=0, wrap=True, css_classes=['error'])
         body.append(self.error)
+        target = None
+        if transfer:
+            stack.set_visible_child_name('inspection')
+            target = next((record for record in self.checks if record[0] == transfer['id']), None)
+            if target:
+                body.append(Gtk.Label(label='This dimension is already on the sheet. Your entries are preserved.', xalign=0, wrap=True))
+            else:
+                target = self.add_check(transfer)
+            if target:
+                target[2].set_expanded(True)
+                self.dialog.set_focus(target[1]['label'])
         self.dialog.connect('response', self.response)
         self.dialog.connect('close-request', self.close_requested)
         self.dialog.connect('unrealize', self.retire)
         app.language.refresh()
         self.dialog.present()
+        if target:
+            # The viewport cannot scroll to a newly expanded row before layout.
+            def reveal(*_):
+                if self.app.project_dialog is self.dialog:
+                    section = target[2]
+                    ok, rect = section.compute_bounds(inspection)
+                    if ok:
+                        stack.get_visible_child().get_vadjustment().set_value(rect.get_y())
+                    target[1]['label'].grab_focus()
+                return False
+            self.dialog.add_tick_callback(reveal)
 
     def page(self, stack, key, title):
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -110,7 +148,13 @@ class Editor:
             if hasattr(self, 'error'):self.error.set_text('A sheet supports at most 40 inspection characteristics.')
             return
         automatic = row['id'].startswith('auto:')
-        expander = Gtk.Expander(label=row['label'] if automatic else 'Company characteristic')
+        transferred = row['id'].startswith(GAUGE_PREFIX)
+        expander = Gtk.Expander(label=row['label'] if automatic or transferred else 'Company characteristic')
+        if transferred:
+            # The title becomes user text as soon as the draft is edited.
+            title = Gtk.Label(label=row['label'], xalign=0, wrap=True, max_width_chars=52)
+            title._ratiolab_no_translate = True
+            expander.set_label_widget(title)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_start=12)
         expander.set_child(content)
         entries = {}
@@ -122,6 +166,8 @@ class Editor:
             if fixed and key == 'label':entries[key]._ratiolab_no_translate = False
         record = (row['id'], entries, expander)
         self.checks.append(record)
+        if transferred:
+            entries['label'].connect('changed', lambda field: title.set_text(field.get_text()))
         if not automatic:
             remove = Gtk.Button(label='Remove characteristic')
             def removed(_):
@@ -130,11 +176,13 @@ class Editor:
             remove.connect('clicked', removed)
             content.append(remove)
         self.check_box.append(expander)
+        return record
 
     def current(self):
         a = self.app
         return (a.project_alive and a.document.token == self.token and a.design is self.design
-            and not a.busy and not a.pending and not getattr(a, '_geometry_waiting', False))
+            and not a.busy and not a.pending and not getattr(a, '_geometry_waiting', False)
+            and (self.transfer_current is None or self.transfer_current()))
 
     def commit(self):
         if not self.current():
@@ -142,11 +190,23 @@ class Editor:
         company = {k:self.value(w) for k, w in self.company_entries.items()}
         fields = {k:self.value(w) for k, w in self.part_entries.items()}
         checks = [dict(id=key, **{k:self.value(w) for k, w in entries.items()}) for key, entries, _ in self.checks]
-        result = sheets.apply(self.design, self.index, getattr(self.app, 'component_sheets', {}), company, fields, checks)
+        metadata = getattr(self.app, 'component_sheets', {})
+        if self.retired and self.design.stages is None:
+            # Chain sheets are already archived by sheets.apply. For single
+            # models use the same validated, content-addressed archive.
+            metadata = deepcopy(metadata)
+            sheets._archive(metadata['components'], self.key, metadata['components'][self.key])
+        result = sheets.apply(self.design, self.index, metadata, company, fields, checks)
+        gauge = getattr(self.app, 'gear_measurement', None)
+        refresh_reading = gauge and gauge.window and gauge.current() and gauge.result is not None
         self.app.component_sheets = result
         self.app.project_changed()
         self.token = self.app.document.token
         self.app.components.refreshed(self.design)
+        if gauge:
+            gauge.refreshed(self.design)
+            if refresh_reading:
+                gauge.calculate()
         return result
 
     def response(self, dialog, code):
@@ -187,11 +247,12 @@ class Editor:
         if self.app.project_dialog is self.dialog:self.app.project_dialog = None
 
 
-def open_editor(app, index):
+def open_editor(app, index, *, transfer=None, transfer_current=None):
     if app.project_dialog or app.busy:return None
     # Selection already belongs to the accepted design and current document.
     # A redundant refresh can rebuild its scene/parts and clear that selection
     # on first launch. Never regenerate geometry merely to edit company fields.
     if app.pending or getattr(app, '_geometry_waiting', False):return None
     if not app.components.current() or app.components.selected != (index,):return None
-    return Editor(app, index)
+    if transfer is not None and (not transfer_current or not transfer_current()):return None
+    return Editor(app, index, transfer=transfer, transfer_current=transfer_current)

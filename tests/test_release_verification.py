@@ -123,6 +123,25 @@ class ArtifactVerificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError,'unpackaged local dependencies.*navigation'):
                     self.verify()
 
+    def test_sdist_requires_public_tests_and_rejects_private_development_files(self):
+        public = 'tests/test_example.py'
+        private = ('tests/test_development_checks.py', 'scripts/check-development.py')
+        for name in (public, *private):
+            path = self.root/name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b'# fixture')
+        payload = {**self.sdist_payload, public: b'# fixture'}
+        self.write_sdist(payload)
+        self.verify()
+        self.write_sdist(self.sdist_payload)
+        with self.assertRaisesRegex(AssertionError, 'missing.*test_example'):
+            self.verify()
+        for name in private:
+            with self.subTest(name=name):
+                self.write_sdist({**payload, name: b'# fixture'})
+                with self.assertRaisesRegex(AssertionError, 'private development'):
+                    self.verify()
+
     def test_sdist_requires_font_collections_licences_and_provenance(self):
         self.verify()
         for name in ('NotoSansCJK-Regular.ttc','LICENSE-NotoTamil.txt','SOURCE-NOTO.json'):

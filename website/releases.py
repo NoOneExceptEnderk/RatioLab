@@ -5,7 +5,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 REPOSITORY = 'https://github.com/NoOneExceptEnderk/RatioLab'
 LATEST_API = 'https://api.github.com/repos/NoOneExceptEnderk/RatioLab/releases/latest'
@@ -70,10 +70,19 @@ def validate_release(payload):
     return Release(tag[1:], tag, expected_url, downloads, clean)
 
 
-def fetch_latest(opener=urlopen):
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def fetch_latest(opener=None, *, token=''):
     request = Request(LATEST_API, headers={'Accept': 'application/vnd.github+json',
                                          'X-GitHub-Api-Version': '2022-11-28',
                                          'User-Agent': 'RatioLab-static-site-builder'})
+    if token:
+        request.add_unredirected_header('Authorization', 'Bearer ' + token)
+    if opener is None:
+        opener = build_opener(_NoRedirect()).open if token else urlopen
     with opener(request, timeout=30) as response:
         if response.status != 200:
             raise ValueError('GitHub release API did not return success')

@@ -126,7 +126,11 @@ def main(argv=None):
     parser.add_argument('--install-desktop', action='store_true', help='Register this installation in the Linux application menu')
     parser.add_argument('--mcp', action='store_true', help='Serve local agent tools over MCP stdio without opening GTK')
     parser.add_argument('--workspace', type=Path, help='Explicit working directory for MCP projects and exports')
+    parser.add_argument('projects', nargs='*', help='Local .rtlb or JSON projects to open')
     args = parser.parse_args(argv)
+    if args.projects and any((args.mcp, args.install_desktop, args.self_test, args.self_test_gui,
+                              args.diagnose, args.diagnose_gui)):
+        parser.error('Project files can only be opened in the graphical workspace')
     if args.mcp:
         if args.workspace is None:
             parser.error('--mcp requires --workspace')
@@ -161,7 +165,7 @@ def main(argv=None):
         print(f'RatioLab could not load GTK 4 for {sys.executable}: {error}\n'
               f'Install native dependencies for this Python as described in {resource_path("INSTALL.md")}.', file=sys.stderr)
         return 1
-    return run([sys.argv[0]])
+    return run([sys.argv[0], *args.projects])
 
 
 if __name__ == '__main__':

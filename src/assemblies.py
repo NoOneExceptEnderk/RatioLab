@@ -119,7 +119,11 @@ def planetary(d):
         if bushing and a-pin <= max(rbearing, rshaft+v['assembly_clearance'])+.5:
             raise ParameterError('bushing.carrier_wall', ('planet_bushing', 'bore', 'module'),
                                  'Planet pin seat leaves insufficient material at the carrier bore.')
-        if dims['carrier_outside']>=tip_ring:raise ValueError('Planet carrier too large for the ring: reduce bore/pins or enlarge the gearing.')
+        if dims['carrier_outside'] >= tip_ring:
+            suffix = '2' if index else ''
+            raise ParameterError('planetary.carrier_outside', ('module', 'sun'+suffix, 'planet'+suffix, 'bore'),
+                                 'Planet carrier too large for the ring.',
+                                 'Reduce the bore or enlarge the gearing.')
         pinholes=[circle(pin,48,polar(a,TAU*j/n)) for j in range(n)]
         annulus(d,tag+'_PlanetCarrier_lower',carrierR,rbearing,t,dims['lower'],holes=pinholes)
         annulus(d,tag+'_Flange_output',carrierR,rshaft,t,dims['upper'],holes=pinholes)

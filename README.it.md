@@ -1,54 +1,103 @@
 # RatioLab
 
-![Banner di RatioLab con un riduttore planetario nell’area di progettazione](assets/screenshots/ratiolab-banner.png)
+RatioLab è un’app gratuita e open source per la progettazione parametrica di ingranaggi e riduttori.
+Cambia il numero di denti, osserva il moto in 3D ed esporta i pezzi per il CAD o la stampa 3D.
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/X0M22AB2SK)
+**[Apri nel browser](https://ratiolab.dev/app/)** · [Installa l’app desktop](#scarica-e-installa) · [Prova la coppia 20/60](#la-tua-prima-coppia-di-ingranaggi) · [Manuale in inglese](docs/user-guide.md)
 
-**Progetta ingranaggi e riduttori. Osservane il movimento. Esporta i modelli per CAD o stampa 3D.**
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/screenshots/ratiolab-banner.png">
+  <img src="assets/screenshots/ratiolab-banner.gif" alt="Riduttore epicicloidale 4:1 in RatioLab: 20 giri/min in ingresso, 5 giri/min in uscita. Nell’animazione i comandi del moto sono sotto i risultati.">
+</picture>
 
-RatioLab è un ambiente gratuito e open source per la progettazione parametrica
-di ingranaggi e riduttori. Scegli un meccanismo, modificane le dimensioni e
-controlla il risultato in un'anteprima 3D animata. Puoi lavorare dall'app desktop,
-dal browser oppure creare e modificare progetti con un agente tramite il server MCP locale.
+[Guarda il planetario in movimento (GIF)](assets/screenshots/ratiolab-banner.gif?raw=true)
 
-**15 famiglie di meccanismi · 9 lingue dell'interfaccia · Windows, macOS, Linux e browser · GPL-3.0-only**
+[English](README.md) · Italiano · [Español](docs/readme/es.md) · [Français](docs/readme/fr.md) · [Deutsch](docs/readme/de.md) · [Português (Portugal)](docs/readme/pt.md) · [Русский](docs/readme/ru.md) · [简体中文](docs/readme/zh-CN.md) · [தமிழ்](docs/readme/ta.md)
 
-[Sito](https://ratiolab.dev) · [Prova nel browser](https://ratiolab.dev/app/) · [Download](#scarica-e-installa) · [Manuale](docs/user-guide.md) · [Discord](https://discord.gg/G8NVHNg6J)
+Scegli **Language → Italiano** per passare all’italiano. Il menu **Lingua** offre nove lingue.
+L’app desktop e il browser ricordano la scelta separatamente dai progetti.
 
-**Leggi questa introduzione in:** [English](README.md) · **Italiano** · [Español](docs/readme/es.md) · [Français](docs/readme/fr.md) · [Deutsch](docs/readme/de.md) · [Português (Portugal)](docs/readme/pt.md) · [Русский](docs/readme/ru.md) · [简体中文](docs/readme/zh-CN.md) · [தமிழ்](docs/readme/ta.md)
+Questa pagina descrive i sorgenti attuali, compresi i nuovi strumenti desktop. La versione online può differire. Consulta le [novità](CHANGELOG.md).
+L’app desktop **0.2.6** salva i progetti in JSON. Se compili l’app desktop dai sorgenti attuali, il formato predefinito per i nuovi progetti è `.rtlb`.
 
-## Scegli come lavorare
+## La tua prima coppia di ingranaggi
 
-| Modalità | Da dove iniziare | Cosa offre |
-|---|---|---|
-| **Desktop** | [Scarica un installer](#scarica-e-installa) | Progettazione offline, file locali, esportazioni e collegamenti CAD facoltativi. |
-| **Browser** | [Apri l'app web](https://ratiolab.dev/app/) | Prova l'ambiente senza installare l'app desktop; la geometria viene calcolata nel browser. |
-| **Agenti e automazione** | [Configura MCP](docs/mcp.md) | Esplora il catalogo, modifica progetti, consulta i risultati ed esporta tramite un server locale, senza aprire la GUI. |
+A che velocità gira una ruota da 60 denti azionata da un pignone da 20?
 
-Desktop e browser condividono il formato JSON dei progetti. I collegamenti CAD
-nativi e gli aggiornamenti dell'app sono funzioni desktop. La [guida web](docs/web-app.md)
-descrive le funzioni supportate e i requisiti WebAssembly/WebGL 2.
+1. Scarica il [progetto 20/60](examples/tools-01-base.config.json). Su GitHub scegli **Download raw file**.
+   In RatioLab scegli **File → Apri progetto…** e seleziona il file `.json` salvato.
+   Se parti da zero, scegli **Riduttore ad assi paralleli** e **Denti dritti** nel catalogo, poi **Usa modello**.
+2. In **Dimensioni** controlla la coppia a dentatura esterna: pignone da 20 denti, ruota da 60, modulo **2 mm**.
+   In **Geometria avanzata dei denti** lascia l’aumento dell’interasse a **0 mm**.
+   Per impostare **1.500 giri/min** sul pignone, digita `1500` nel campo della velocità e premi Invio.
+3. Premi **Avvia**, poi **Pausa**. Trascina il cursore della fase per seguire i denti mentre ingranano.
+   [Vedi la schermata completa](assets/screenshots/workspace.png).
 
-## Lavora nella tua lingua
+Ogni tre giri del pignone la ruota ne compie uno: la **riduzione è 3:1**. Il rapporto tra velocità
+di ingresso e di uscita è **−3:1**. Il segno meno indica che le ruote girano in versi opposti.
+Verifica l’uscita di **−500 giri/min** e l’interasse di **80 mm**: `2 × (20 + 60) / 2`.
 
-**L'interfaccia è disponibile nelle nove lingue indicate sopra, sia su desktop sia nel browser.**
-Scegli la lingua dal menu **Language / Lingua**: la preferenza viene ricordata separatamente
-dalle dimensioni del modello e dai progetti salvati. Gli installer desktop includono
-anche i caratteri per cinese e tamil.
+Prova con **750 giri/min** in ingresso. L’uscita passa a **−250 giri/min**; rapporto e interasse restano invariati.
+Confronta i risultati con **Annulla** e **Ripeti**, poi salva una copia con **File → Salva con nome...**.
+Per [scambiare progetti modificabili con il browser](docs/web-app.md#use-the-workspace), usa l’estensione `.json` nel nome del file.
 
-I README tradotti presentano RatioLab nelle rispettive lingue. Il manuale tecnico
-completo e le relazioni di calcolo sono attualmente in inglese; le spiegazioni
-dell'interfaccia non ancora tradotte usano l'inglese. Puoi contribuire alle
-traduzioni [segnalando testi poco chiari](https://github.com/NoOneExceptEnderk/RatioLab/issues)
-con lingua e schermata del problema.
+## Scegli la trasmissione
+
+Consulta la [tabella delle 15 famiglie di meccanismi](docs/user-guide.md#active-catalog) o fai clic sulla miniatura del modello in RatioLab per aprire il catalogo illustrato.
+
+| Obiettivo | Modelli da cui partire |
+|---|---|
+| Disegnare una singola ruota | A denti dritti, elicoidale o [a doppia elica](docs/technical/variants.md#double-helical-joined-and-separated), con le due eliche unite o separate. |
+| Collegare due alberi paralleli | [Riduttore ad assi paralleli](docs/technical/parallel.md) o [a dentatura interna](docs/technical/fixed-internal-root.md). |
+| Mantenere ingresso e uscita sullo stesso asse | Riduttore [epicicloidale](docs/technical/variants.md#planetary-paired-internal-contact), [Wolfrom / 3K](docs/technical/wolfrom.md), [cicloidale](docs/tutorials/cycloidal-drive-generator.md) o [armonico](docs/technical/strain-wave.md). |
+| Trasmettere il moto tra assi concorrenti o sghembi | Coppia [conica](docs/technical/bevel-pair.md), [ipoide](docs/technical/hypoid.md) o [di ingranaggi frontali](docs/technical/face-gears.md), oppure [vite senza fine e ruota](docs/technical/worm.md). |
+| Ripartire il moto o azionare una slitta | [Differenziale conico](docs/technical/differential.md) o [pignone e cremagliera](docs/technical/rack.md) a corsa limitata. |
+
+**Conosci già il rapporto desiderato?** Nei modelli compatibili a stadio singolo, apri [Trova combinazioni…](docs/user-guide.md#find-geometric-combinations)
+sotto il selettore del modello. La ricerca rapida confronta soluzioni entro i limiti d’ingombro. In quella avanzata
+imposti intervalli e passi. Prima di applicare una proposta verifica se la ricerca è completa.
+
+**Ti serve un altro stadio?** Scegli **Aggiungi stadio** nel catalogo. Con [Gestisci stadi](docs/user-guide.md#combine-stages)
+puoi disporre fino a quattro stadi compatibili. Passa dai risultati del singolo stadio a quelli dell’assieme.
+
+## Esamina il progetto sul desktop
+
+Usa **Opzioni di visualizzazione** per sezioni e viste esplose. Apri **Strumenti** per i controlli disponibili sul modello.
+
+| Strumento | Come usarlo |
+|---|---|
+| [Componenti e misura](docs/user-guide.md#components-and-surface-measurements) | Isola un pezzo, misura la distanza fra due superfici o verifica gli 80 mm fra i centri dei fori. Prepara la [scheda di controllo](docs/component-sheets.md) del pezzo. |
+| [Interferenze](docs/user-guide.md#check-interference) | Esamina due pezzi nella posizione campionata in cui si avvicinano di più. |
+| [Metrologia](docs/user-guide.md#theoretical-gear-metrology) | Calcola la quota Wildhaber su più denti o la misura sui rulli. Leggi i margini di contatto teorici e verifica sul pezzo l’accesso assiale dello strumento. |
+| [Gioco operativo](docs/user-guide.md#solve-working-backlash) | Prima di applicare la modifica, confronta l’interasse e il **Ricoprimento utile** nelle colonne **Attuale** e **Proposta**. |
+| [Distinta componenti](docs/user-guide.md#bill-of-materials) | Verifica le quantità e le misure indicate per cuscinetti e viti. Individua i collegamenti da definire in CAD. |
+| [Rapporto di calcolo](docs/user-guide.md#calculation-report-and-model-notes) | Verifica velocità, coppie e quote della dentatura con le [equazioni di riferimento](docs/technical/calculations.md). |
+| [Note del modello](docs/user-guide.md#calculation-report-and-model-notes) | Leggi le ipotesi di calcolo, gli avvisi sulla geometria e i requisiti di montaggio. |
+
+I capitoli del rapporto sono nella lingua scelta. **Testo integrale**, **Copia tutto** e **Salva TXT**
+restituiscono il rapporto di calcolo originale completo in inglese.
+
+**Prima di costruire i pezzi:** RatioLab descrive geometrie nominali e moto ideale. Le misure sulle superfici
+dipendono dal campionamento e tra due posizioni può sfuggire una collisione. Le cifre visualizzate non fissano
+le tolleranze di lavorazione. Consulta i [limiti del modello](docs/user-guide.md#accuracy-and-limitations) e verifica accoppiamenti, fissaggi, resistenza e durata.
+
+## Esporta e prosegui in CAD
+
+[Esporta](docs/user-guide.md#save-load-and-export) l’assieme o i pezzi selezionati come solidi **STEP**, mesh **STL**
+o profili **SVG/DXF**, anche senza un CAD. Il pacchetto completo include progetto, distinta e calcoli.
+
+Sul desktop puoi lavorare offline o inviare il modello a [SolidCraft](docs/user-guide.md#create-in-solidcraft) o ad
+[Autodesk Fusion](docs/fusion360.md). Il modulo incluso per Fusion riceve solidi STEP e parametri.
+Completa i vincoli dell’assieme in CAD. Con il [server MCP locale](docs/mcp.md) incluso, un agente può
+modificare i progetti ed esportare file senza aprire l’app.
+
+L’[app web](docs/web-app.md) esegue i calcoli nel browser con WebAssembly, Web Workers e WebGL.
+Conserva i file JSON scaricati: se cancelli i dati del sito puoi perdere le bozze. Collegamenti CAD
+nativi e aggiornamenti dell’app sono funzioni desktop. Il server MCP si avvia fuori dal browser.
 
 ## Scarica e installa
 
-Versione disponibile: **0.2.6**.
-
-**Gli installer includono Python, GTK, le librerie necessarie e tutte le nove lingue dell'interfaccia.**
-Scegli la tua piattaforma: per usare l'app non serve installare Python né scaricare
-il codice sorgente. Le note di rilascio riportano i controlli CI e i limiti delle piattaforme.
+La **versione desktop 0.2.6** include Python, GTK, le librerie necessarie, nove lingue e i caratteri per cinese e tamil.
 
 | Il tuo computer | Download | Installazione |
 |---|---|---|
@@ -63,97 +112,22 @@ firma ad-hoc e non è notarizzata da Apple. Il sistema può mostrare un avviso o
 
 [Guida all’installazione e alla disinstallazione](docs/installation.md) · [Tutti i file e i checksum](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.6) · [Changelog](CHANGELOG.md)
 
-## Cosa puoi fare
-
-- **Progettare dai parametri.** Modifica numero di denti, moduli, spessori, fori
-  e opzioni costruttive con controlli numerici precisi.
-- **Esplorare geometria e movimento.** Anima il meccanismo, cambia velocità e
-  configurazioni di ingresso/uscita supportate, osserva sezioni e viste esplose,
-  seleziona o misura i componenti.
-- **Conservare e confrontare le modifiche.** Salva i progetti, usa annulla e
-  ripristina, cerca combinazioni in intervalli finiti e verifica le interferenze
-  con campionamento discreto.
-- **Proseguire il progetto.** Esporta il modello completo o i soli componenti
-  selezionati, con distinte, calcoli nominali e pacchetti di progetto.
-
-### 15 famiglie di meccanismi
-
-| Gruppo | Modelli e costruzioni |
-|---|---|
-| **Ingranaggi singoli** | Denti diritti, elicoidali e a doppia elica unita o separata. |
-| **Riduttori epicicloidali e composti** | [Treni epicicloidali](docs/technical/variants.md) e riduttori [Wolfrom / 3K a due corone](docs/technical/wolfrom.md), anche con costruzioni elicoidali. |
-| **Riduttori cicloidali e strain wave** | [Cicloidali a disco singolo o doppio](docs/tutorials/cycloidal-drive-generator.md) e [costruzioni strain wave](docs/technical/strain-wave.md). |
-| **Assi paralleli e dentature interne** | [Riduttori ad assi paralleli a uno, due o tre stadi](docs/technical/parallel.md) e coppie con ingranaggio interno. |
-| **Assi concorrenti e disassati** | Coppie [coniche](docs/technical/bevel-pair.md), [ipoidi](docs/technical/hypoid.md) e [face gear](docs/technical/face-gears.md). |
-| **Vite e trasmissioni lineari** | [Vite e corona](docs/technical/worm.md) e [pignone e cremagliera finita](docs/technical/rack.md). |
-| **Differenziali** | [Differenziali conici](docs/technical/differential.md) in configurazione polso o classica. |
-
-Le varianti disponibili dipendono dalla famiglia. Le guide collegate spiegano
-ogni costruzione, le ipotesi adottate e i controlli geometrici.
-
-## Esporta e collega un CAD
-
-| Formato | A cosa serve |
-|---|---|
-| **STEP** | Geometria solida per continuare il progetto in CAD. |
-| **STL** | Mesh per slicer e stampa 3D. |
-| **SVG / DXF** | Scambio dei profili 2D. |
-| **JSON del progetto** | Riapertura e modifica dei parametri originali di RatioLab. |
-| **Distinte, relazioni e pacchetti** | Dati dei componenti, calcoli nominali ed esportazioni associate al modello. |
-
-Le esportazioni autonome non richiedono un CAD installato. Da desktop puoi anche
-inviare i modelli a [SolidCraft](docs/user-guide.md#create-in-solidcraft) o ad [Autodesk Fusion](docs/fusion360.md).
-Fusion usa il modulo aggiuntivo incluso per ricevere solidi STEP e metadati dei
-parametri di RatioLab. L'importazione CAD non crea un assieme meccanico completamente vincolato.
-
-## Primo progetto
-
-1. Apri l'app e scegli famiglia e costruzione dal catalogo illustrato.
-2. Imposta dimensioni e opzioni di assemblaggio supportate; osserva anteprima e movimento.
-3. Salva il progetto e scegli **Export…** per creare file CAD, per la stampa o un pacchetto di progetto.
-
-Per un primo progetto guidato, segui il [tutorial sul riduttore epicicloidale](docs/tutorials/planetary-gear-generator.md)
-o quello sul [riduttore cicloidale](docs/tutorials/cycloidal-drive-generator.md).
-Entrambi includono progetti di esempio scaricabili. Trovi altre configurazioni
-in [`examples/`](examples/).
-
 ## Documentazione
 
-L'[indice dei docs](docs/README.md) raccoglie i percorsi per attività, compresi
-[topping e semitopping](docs/tooth-tips.md), [temi e Impostazioni](docs/preferences.md)
-e [preset di tastiera e mouse](docs/keyboard-shortcuts.md). Le guide descrivono
-i sorgenti attuali: installer scaricabili e app ospitata possono differire.
-La [guida al motore Rust](docs/technical/rust-kernel.md) spiega esecuzione nativa/Wasm,
-input decimali e limiti della geometria campionata. I docs completi sono in inglese.
+- **Progetti guidati:** [Riduttore epicicloidale](docs/tutorials/planetary-gear-generator.md) · [Riduttore cicloidale](docs/tutorials/cycloidal-drive-generator.md) · [Altri esempi](examples/) · [Esercizi illustrati sugli strumenti per desktop 0.2.2](docs/tutorials/tools.md)
+- **Area di lavoro:** [Indice delle guide](docs/README.md) · [Impostazioni e temi](docs/preferences.md) · [Tastiera e mouse](docs/keyboard-shortcuts.md)
+- **Riferimenti tecnici in inglese:** [Collegamenti in ingresso e in uscita](docs/technical/io-models.md) · [Lavorazioni in testa al dente](docs/tooth-tips.md) · [Motore Rust e precisione numerica](docs/technical/rust-kernel.md)
 
-[Manuale](docs/user-guide.md) · [Guida web](docs/web-app.md) · [MCP e strumenti per agenti](docs/mcp.md) · [Collegamenti degli organi di trasmissione](docs/technical/io-models.md) · [Calcoli](docs/technical/calculations.md)
+## Comunità
 
-## Limiti attuali
+Visita il [sito](https://ratiolab.dev) o condividi un progetto su [Discord](https://discord.gg/G8NVHNg6J). Per [segnalare un problema](https://github.com/NoOneExceptEnderk/RatioLab/issues), indica versione, sistema operativo e passaggi per riprodurlo.
+Allega un esempio se puoi. Per le traduzioni poco chiare indica la lingua e allega una schermata.
 
-RatioLab genera geometrie nominali e moto ideale. I controlli costruttivi, i giochi
-e i limiti di campionamento sono riportati nel modello e nella relazione di
-calcolo; non certificano resistenza, durata o idoneità alla produzione.
-Misure e interferenze usano superfici campionate. Completa in CAD collegamenti,
-ritenute, supporti e scelte produttive richiesti dalla costruzione selezionata.
+[Contribuisci con esempi, documentazione, traduzioni o codice](CONTRIBUTING.md) · [Guida allo sviluppo](docs/development.md) · [Sorgenti](src/) · [Test](tests/) · [Documentazione](docs/)
 
-Consulta i [limiti documentati](docs/user-guide.md#accuracy-and-limitations)
-e la guida della famiglia prima di usare i modelli per un meccanismo fisico.
+[![Sostieni RatioLab su Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/X0M22AB2SK)
 
-## Community
+## Licenza
 
-Entra nel [Discord di RatioLab](https://discord.gg/G8NVHNg6J) per condividere
-progetti, fare domande e inviare feedback. Per un problema riproducibile,
-[apri una segnalazione](https://github.com/NoOneExceptEnderk/RatioLab/issues)
-con versione di RatioLab, sistema operativo, passaggi e, se possibile, un progetto di esempio.
-
-## Contribuire e licenza
-
-Puoi contribuire con progetti di esempio, documentazione, correzioni alle
-traduzioni, segnalazioni riproducibili o codice. [CONTRIBUTING.md](CONTRIBUTING.md)
-descrive ambiente e convenzioni del progetto; la [guida allo sviluppo](docs/development.md)
-spiega come compilare dai sorgenti. Il codice è in [`src/`](src/), i test in
-[`tests/`](tests/) e la documentazione in [`docs/`](docs/).
-
-Copyright © 2026 **NoOneExceptEnderk**. Licenza [GNU GPL versione 3 only](LICENSE)
-(`GPL-3.0-only`), con [attribuzioni e avvisi](COPYRIGHT).
-Le dipendenze mantengono le proprie licenze.
+Copyright © 2026 **NoOneExceptEnderk**. Licenza [GNU GPL, solo versione 3](LICENSE) (`GPL-3.0-only`).
+Vedi [COPYRIGHT](COPYRIGHT) per attribuzioni e avvisi. Le dipendenze mantengono le proprie licenze.

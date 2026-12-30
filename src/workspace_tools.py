@@ -24,6 +24,8 @@ def model_text(design):
     from geometry import FAMILIES, VARIANTS
     if design is None:
         return 'Generate a valid model first.'
+    if design.family == 'stage_chain':
+        return f'Ordered transmission · {len(design.stages)} stages'
     family = FAMILIES[design.family]
     variant = VARIANTS.get(design.family, {}).get(design.values.get('variant'))
     return f'{family} / {variant}' if variant else family
@@ -67,16 +69,21 @@ class Panel(Gtk.Box):
     __gsignals__ = {'close-request': (GObject.SignalFlags.RUN_LAST, bool, ())}
 
     def __init__(self, dock, key):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL)
         self.dock, self.key = dock, key
+        self.form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        self.append(self.form)
+        self.illustration = None
         self.scroll = Gtk.ScrolledWindow(vexpand=True, hexpand=True)
         self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.append(self.scroll)
+        self.form.append(self.scroll)
         self._focus_watch=None;self._focus_layout=None
         self.connect('map',self._watch_focus_layout)
         self.connect('unmap',self._stop_focus_layout)
 
     def _stop_focus_layout(self,*_):
+        if self.key == 'components':
+            self.dock.reserve_model_space(0)
         if self._focus_watch:
             clock,paint,root,focus=self._focus_watch
             clock.disconnect(paint);root.disconnect(focus)
@@ -96,6 +103,11 @@ class Panel(Gtk.Box):
         # Native focus scrolling can use an allocation from before dock/window
         # resizing. Check after layout, once per focus/allocation change. A
         # deliberate wheel scroll with unchanged layout must not snap back.
+        if self.key == 'components':
+            canvas = self.dock.app.canvas
+            valid, rect = self.dock.box.compute_bounds(canvas)
+            inset = canvas.get_width() - rect.get_x() if valid and not self.dock.expanded else 0
+            self.dock.reserve_model_space(round(inset))
         root=self.get_root();focus=root.get_focus() if root else None
         viewport=self.scroll.get_child();body=getattr(self,'body',None)
         if not focus or not viewport or body is None or not focus.is_ancestor(body):return
@@ -115,6 +127,26 @@ class Panel(Gtk.Box):
         self.body=child
         self.scroll.set_child(child)
 
+    def set_illustration(self, widget):
+        """Keep the plan or dimensioned drawing visible when the form scrolls."""
+        self.illustration = widget
+        self.remove(self.form)
+        split = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, hexpand=True)
+        drawing = Gtk.ScrolledWindow(css_classes=['tool-drawing'], min_content_width=150)
+        drawing.set_child(widget)
+        split.set_start_child(drawing)
+        split.set_end_child(self.form)
+        # Leave room for scrolling on both sides, including the divider when
+        # GTK measures the minimum width of the form.
+        split.set_shrink_start_child(False)
+        split.set_shrink_end_child(False)
+        split.set_resize_end_child(False)
+        width = self.dock.app.preview_overlay.get_width() or 990
+        split.set_position(max(200, width - min(520, round(width * .48)) - 26))
+        self.append(split)
+        if self.dock.active == self.key:
+            self.dock.layout()
+
     def pin(self, *widgets):
         bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, css_classes=['sidebar-actions'])
         for widget in widgets:
@@ -122,7 +154,7 @@ class Panel(Gtk.Box):
             if parent:
                 parent.remove(widget)
             bar.append(widget)
-        self.append(bar)
+        self.form.append(bar)
 
     def present(self):
         self.dock.show(self.key)
@@ -146,9 +178,10 @@ class Dock:
         self.restoring=False
         head = Gtk.Box(spacing=3, css_classes=['tool-nav'])
         self.box.append(head)
-        self.back_button = Gtk.Button(label='All tools', css_classes=['flat'], visible=False)
+        self.back_button = Gtk.Button(icon_name='go-previous-symbolic', css_classes=['flat'], visible=False)
         self.back_button.set_tooltip_text('Return to all tools without closing this form')
         self.back_button.connect('clicked', lambda _: self.show_chooser())
+        head.append(self.back_button)
         self.title = Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END, css_classes=['step-title'])
         heading=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=1,hexpand=True)
         self.category=Gtk.Label(label='Tools',xalign=0,css_classes=['overlay-category'])
@@ -168,8 +201,6 @@ class Dock:
         self.stack = Gtk.Stack(vexpand=True)
         self.stack.set_hhomogeneous(False)
         self.stack.set_vhomogeneous(False)
-        self.back_button.set_halign(Gtk.Align.START)
-        self.back_button.set_margin_start(14)
         self.box.append(self.stack)
         self.menu = Gtk.ToggleButton(label='Tools')
         self.menu.set_tooltip_text('Open tools and reports in the preview')
@@ -201,6 +232,25 @@ class Dock:
         app.win.add_controller(shortcuts)
         app.win.connect('unrealize',lambda *_:self.finish_restore_frame())
 
+    def reserve_model_space(self, inset):
+        view = self.app.canvas
+        if view.inspector_inset != inset:
+            view.inspector_inset = inset
+            view.queue_render()
+            self.app.components.markers.queue_draw()
+            self.app.workspace_plane.queue_draw()
+
+    def layout(self):
+        panel = self.panels.get(self.active)
+        paired = bool(panel and panel.illustration is not None)
+        if self.active and self.active != 'search':
+            self.box.add_css_class('tool-workspace')
+        else:
+            self.box.remove_css_class('tool-workspace')
+        full = self.expanded or paired
+        self.box.set_halign(Gtk.Align.FILL if full else Gtk.Align.END)
+        self.box.set_size_request(-1 if full else (390 if self.active == 'components' else 340), -1)
+
     def normal_width(self):
         # Restore and Close can happen before GTK has allocated the restored
         # children. Never remember the full expanded allocation as dock width.
@@ -211,11 +261,16 @@ class Dock:
         if self.expanded or not self.box.get_visible() or self.active is None:return
         width=self.normal_width();self.finish_restore_frame()
         parents=(self.app.parameter_panel,self.app.canvas,self.app.workspace_extras)
-        self.saved_layout=dict(visible=[(widget,widget.get_visible()) for widget in parents],
+        self.saved_layout=dict(margins=(self.box.get_margin_start(),self.box.get_margin_end()),
+            visible=[(widget,widget.get_visible()) for widget in parents],
             positions=[(self.app.workspace_paned,self.app.workspace_paned.get_position()),
                        (self.paned,self.paned.get_position())])
         self.last_width=width;self.expanded=True
         for widget,_ in self.saved_layout['visible']:widget.set_visible(False)
+        # The workspace already has side gutters. Only a floating dock needs
+        # a second inset from the edge of the preview.
+        self.box.set_margin_start(0)
+        self.box.set_margin_end(0)
         self.box.set_halign(Gtk.Align.FILL)
         self.box.set_size_request(-1, -1)
         self.expand_button.set_label('Restore workspace')
@@ -224,8 +279,9 @@ class Dock:
         if not self.expanded:return
         saved=self.saved_layout;self.saved_layout=None;self.expanded=False;self.restoring=True
         self.expand_button.set_label('Expand tool')
-        self.box.set_halign(Gtk.Align.END)
-        self.box.set_size_request(self.last_width, -1)
+        self.box.set_margin_start(saved['margins'][0])
+        self.box.set_margin_end(saved['margins'][1])
+        self.layout()
         for widget,visible in saved['visible']:widget.set_visible(visible)
         for paned,position in saved['positions']:paned.set_position(position)
         # after-paint follows GTK allocation, unlike an idle callback that may
@@ -243,6 +299,8 @@ class Dock:
     def _command(self,button,icon):
         # Overlay the symbol without replacing GtkButton's label child/property.
         # Controllers and accessible clients retain the canonical action label.
+        # The visible text can already be localized when the panel opens.
+        button.tool_title = button.get_label().removesuffix('…')
         row=Gtk.Overlay()
         row.set_child(button)
         label=button.get_child()
@@ -275,6 +333,7 @@ class Dock:
         self.restore_workspace()
         self.app.view_menu.set_active(False)
         self.active = None
+        self.layout()
         self.stack.set_visible_child_name('chooser')
         self.title.set_text('Tools')
         from tool_capabilities import capabilities
@@ -288,7 +347,7 @@ class Dock:
             info = caps['metrology' if key == 'gear_measurement' else key]
             button.set_tooltip_text(info['reason'])
             if not info['available']:
-                unavailable.append(button.get_label().rstrip('…'))
+                unavailable.append(button.tool_title)
         self.context.set_text('Available tools follow the current model.' if not unavailable else
                               'Unavailable for this model: '+', '.join(unavailable)+'. Open a tool to see its requirements.')
         self.context.set_visible(True)
@@ -324,19 +383,15 @@ class Dock:
         self.app.view_menu.set_active(False)
         self._set_menu_active(True)
         self.back_button.set_visible(True)
-        body=self.panels[key].body
-        parent=self.back_button.get_parent()
-        if parent is not body:
-            if parent:parent.remove(self.back_button)
-            body.prepend(self.back_button)
         self.active = key
+        self.layout()
         self.context.set_visible(False)
         self.box.set_visible(True)
         self.expand_button.set_visible(True)
         self.stack.set_visible_child_name(key)
         controller = self.controllers[key]
         button = getattr(controller, 'button', None)
-        self.title.set_text(button.get_label().rstrip('…') if button else controller.title)
+        self.title.set_text(button.tool_title if button else controller.title)
 
     def remove(self, panel):
         if self.panels.get(panel.key) is not panel:

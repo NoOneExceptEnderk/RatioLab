@@ -30,6 +30,64 @@ class EngineTests(unittest.TestCase):
     def generate(self, family='spur', parameters=None):
         return self.engine.call('generate', dict(family=family, parameters=parameters or {}))
 
+    def test_placement_preview_requires_current_design_and_preserves_pose(self):
+        engine = self.engine
+        rows = [dict(family=f, angle=a, parameters={**geometry.defaults(f), **p})
+                for f, a, p in [('planetary', 0, dict(module=3)), ('bevel', 27, {}),
+                                ('bevel', 85, {}), ('parallel', 0, dict(module=1))]]
+        engine.stage_generate(dict(stages=rows))
+        request = dict(design_id=engine.design_id, index=3, angle='360000000000000000185.125')
+        original = engine.design, engine.plan
+        result = engine.call('stage_preview', request)
+        regenerated = web.stage_chain.generate([*rows[:-1], dict(rows[-1], angle='185.125')])
+        links = engine.design.analysis['stage_chain']['links']
+        new_links = regenerated.analysis['stage_chain']['links']
+        self.assertEqual([s['index'] for s in result['stretches']], [link['part_index'] for link in links[1:]])
+        for stretch, old, new in zip(result['stretches'], links[1:], new_links[1:], strict=True):
+            self.assertLess(stretch['delta'], -40.)
+            self.assertAlmostEqual(stretch['delta'], new['length_mm'] - old['length_mm'], places=9)
+        with self.assertRaises(web.BridgeError):
+            engine.call('stage_preview', dict(request, design_id=-1))
+        self.assertIs(engine.design, original[0])
+        self.assertIs(engine.plan, original[1])
+
+    def test_chain_wolfrom_keeps_ordinary_derived_dimensions(self):
+        ordinary = self.generate('wolfrom')['analysis']['wolfrom']
+        packed = self.engine.stage_generate(dict(stages=[
+            dict(family=family, angle=0, parameters=geometry.defaults(family))
+            for family in ('cycloidal', 'wolfrom')]))
+        for key in ('fixed_ring_teeth', 'module2_mm'):
+            self.assertEqual(packed['stage_schemas'][1]['wolfrom'][key], ordinary[key])
+
+    def test_roll_preserves_displayed_flex_coordinates_but_not_nominal_pose(self):
+        engine = self.engine
+        rows = [dict(family='bevel', angle=0, parameters={**geometry.defaults('bevel'), 'io_scheme':'reverse'}),
+                dict(family='harmonic', angle=37, parameters=geometry.defaults('harmonic'))]
+        result = engine.stage_generate(dict(stages=rows))
+        [index] = result['motion']['deforming_indices']
+        phase = .825
+        for rpm in (0, -1200):
+            rates = engine.rates(dict(design_id=engine.design_id, phase=phase, rpm_patch={'input_rpm':rpm}))
+        phase += .3
+        expected = engine.plan.deformation(index, phase)
+        stages = rates['stages']
+        stages[1]['angle'] = '735'
+        rolled = engine.stage_generate(dict(design_id=engine.design_id, stages=stages, phase=phase))
+        self.assertEqual(rolled['motion']['coordinates'], rates['motion']['coordinates'])
+        self.assertEqual(rolled['display_frame']['parts'][index]['deformation'], expected)
+        self.assertEqual(rolled['display_frame']['phase'], phase)
+        engine.motion_reset(dict(design_id=engine.design_id))
+        self.assertEqual(rolled['nominal_frame'], engine.pose(dict(design_id=engine.design_id))['frames'][0])
+
+    def test_editor_speed_does_not_replace_project_speeds_or_legacy_fallbacks(self):
+        for family, parameters, expected in [('parallel', {}, 1500), ('wolfrom', {}, 600),
+                                              ('rack', {'input_rpm': 0}, 0),
+                                              ('parallel', {'input_rpm': -2800}, -2800)]:
+            with self.subTest(family=family, parameters=parameters):
+                project = dict(format=web.PROJECT_FORMAT, family=family, parameters=parameters)
+                result = self.engine.call('import_project', dict(project=project))
+                self.assertEqual(result['values']['input_rpm'], expected)
+
     def test_catalog_exposes_all_numeric_fields_variants_options_and_help(self):
         result = self.engine.call('catalog', {})
         self.assertEqual([r['key'] for r in result['families']], list(geometry.FAMILIES))
@@ -39,11 +97,18 @@ class EngineTests(unittest.TestCase):
             self.assertIn('bearing_mode', options)
             self.assertIn('hardware_mode', options)
             if family in geometry.VARIANTS:
-                self.assertEqual([p['value'] for p in options['variant']['choices']], list(geometry.VARIANTS[family]))
+                expected = ['spur','helical','double'] if family in ('planetary','parallel') else list(geometry.VARIANTS[family])
+                self.assertEqual([p['value'] for p in options['variant']['choices']], expected)
+                self.assertNotIn('parallel_selectors', row)
+                if family in ('planetary', 'parallel'):
+                    self.assertEqual(options['variant']['label'], 'Tooth type')
+                    self.assertEqual(options['double_style']['label'], 'Double helix construction')
             for variant in geometry.VARIANTS.get(family, {None: None}):
                 schema = self.engine.call('schema', dict(family=family, parameters=dict(variant=variant) if variant else {}))
                 fields = {p['key']: p for p in schema['fields']}
                 self.assertEqual(set(fields), {p[0] for p in geometry.get_specs(family, variant)})
+                self.assertEqual(schema['defaults']['input_rpm'], 500, (family, variant))
+                self.assertEqual(fields['input_rpm']['default'], 500, (family, variant))
                 for field in fields.values():
                     self.assertIsInstance(field['help'], dict, (family, field['key']))
                     self.assertTrue(field['help']['meaning'])
@@ -143,6 +208,25 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(len([p for p in archive.namelist() if p.endswith('.stl')]), 2)
             raw = archive.read('model.stl')
             self.assertEqual(len(raw), 84+50*struct.unpack('<I', raw[80:84])[0])
+
+    def test_step_engraves_only_the_selected_solid(self):
+        self.generate('parallel')
+        volumes = {}
+        for mode in ('none', 'dimples', 'lines', 'both'):
+            _, data = self.exported('step', indices=[1], phase_marks=mode)
+            with ZipFile(BytesIO(data)) as archive:
+                info = json.loads(archive.read('step-info.json'))
+                self.assertEqual(info.get('phase_marks', 'none'), mode)
+                self.assertEqual(info['scope']['source_indices'], [2])
+                part, = info['components']
+                volumes[mode] = part['sampled_volume_mm3']
+                file, = [p for p in archive.namelist() if p.startswith('step-parts/')]
+                self.assertEqual(archive.read(file), archive.read('assembly.step'))
+        self.assertLess(volumes['both'], min(volumes['dimples'], volumes['lines']))
+        self.assertLess(max(volumes['dimples'], volumes['lines']), volumes['none'])
+        with self.assertRaises(web.BridgeError) as error:
+            self.exported('stl', phase_marks='both')
+        self.assertEqual(error.exception.code, 'invalid_arguments')
 
     def test_step_svg_dxf_bom_and_report_reuse_canonical_exporters(self):
         self.generate()

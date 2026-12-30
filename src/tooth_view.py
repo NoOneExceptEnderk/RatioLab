@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 NoOneExceptEnderk
 # SPDX-License-Identifier: GPL-3.0-only
 """Nominal tooth-view geometry, camera axes and occlusion for both renderers."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import atan2, cos, sin, radians, pi, hypot
 
 from geometry import Part, profile_sections
@@ -117,13 +117,27 @@ def cylindrical_view(design, index):
     from geometry_quality import part as representation_part
     part = representation_part(design, design.parts[index], 'preview')
     source = part.profile_metadata.get('tip_preview_source', {})
+    kinematics = design.analysis.get('kinematics', {})
+    if kinematics.get('scheme') == 'mixed' and part.port['member'] in ('pinion', 'wheel'):
+        # Mixed rotates the contours in place, but the kernel source is stage-local.
+        stage = next(row for row in kinematics['stage_results']
+                     if row['stage'] == part.port['stage'])
+        source = dict(source, phase_rad=source.get('phase_rad', 0.) + stage['rotation_rad'])
+    profile = part.profile_metadata.get('tooth_profile', {})
     head = call('tooth_tip_preview', dict(source=source,
-                 profile=part.profile_metadata.get('tooth_profile', {})))
+                 profile=profile))
     m = head['normal_module_mm']
-    band = min(2*m, (part.width-part.gap)/2 if part.double else part.width)*.9
-    bottom, top = part.width-band, part.width
+    sweep = profile.get('tooth_sweep')
+    offset = sweep['offset_mm'] if sweep else 0.
+    # Mesh hubs extend the body but do not extend or re-twist the teeth.
+    tooth_part = replace(part, width=sweep['width_mm'], twist=sweep['twist_deg'],
+                         mesh=[]) if sweep else part
+    width = tooth_part.width
+    band = min(2*m, (width-part.gap)/2 if part.double else width)*.9
+    top = offset+width
+    bottom = top-band
     linear = source['kind'] == 'linear'
-    rows = profile_sections(part)
+    rows = profile_sections(tooth_part)
     frames = []
     previous = 0.
     for z, angle, outer in rows:
@@ -138,7 +152,7 @@ def cylindrical_view(design, index):
             a, b = part.outer[0], outer[0]
             rotation += atan2(a[0]*b[1]-a[1]*b[0], a[0]*b[0]+a[1]*b[1])
         rotation += round((previous-rotation)/(2*pi))*2*pi
-        frames.append((z, rotation, dx, dy))
+        frames.append((offset+z, rotation, dx, dy))
         previous = rotation
 
     def at(z):

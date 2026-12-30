@@ -24,7 +24,8 @@ def pump(duration=.08):
     end=time.monotonic()+duration
     context=GLib.MainContext.default()
     while time.monotonic()<end:
-        while context.pending():context.iteration(False)
+        # A continuous animation may never drain the event queue.
+        context.iteration(False)
         time.sleep(.003)
 
 
@@ -110,10 +111,14 @@ class BacklashUITests(unittest.TestCase):
         self.assertEqual(a.project_snapshot(),snapshot)
         a.canvas.set_motion_playing(True)
         self.assertTrue(a.canvas.motion_playing)
-        self.calculate()
-        self.assertTrue(a.canvas.motion_playing)
-        c.stop();self.assertTrue(a.canvas.motion_playing)
-        a.canvas.set_motion_playing(False)
+        serial=a.canvas.render_serial
+        try:
+            self.calculate()
+            wait_for(lambda:a.canvas.render_serial>serial)
+            self.assertTrue(a.canvas.motion_playing)
+            c.stop();self.assertTrue(a.canvas.motion_playing)
+        finally:
+            a.canvas.set_motion_playing(False)
 
     def test_intentional_apply_one_undo_other_drafts_and_rebound_tools(self):
         a,c=self.app,self.c

@@ -190,17 +190,32 @@ class Client:
                 self.call('ui.set', {'visualStyle': 1})
             except ControlError:
                 pass
-        try:
-            self.call('ui.view', {'view': 'iso'})
-            self.call('ui.view', {'view': 'fit'})
-        except ControlError:
-            pass
+        self.frame_component(f'Reducers_{design.family}_{design.token}', isometric=True)
         return result
+
+    def frame_component(self, component, *, isometric=False):
+        """Frame a newly inserted component without editing the CAD document."""
+        try:
+            if isometric:
+                self.call('ui.view', {'view': 'iso'})
+            try:
+                self.call('ui.camera', {'fit': [component]})
+            except ControlError:
+                # Older hosts only offer a fit of the complete document.
+                self.call('ui.view', {'view': 'fit'})
+        except ControlError:
+            # The model is already committed even if the viewport is unavailable.
+            pass
 
     def insert_recipe(self, recipe, *, replace=None):
         """Opt-in native reconstruction from the common mathematical contract."""
         from solidcraft_recipe import insert
         return insert(self,recipe,replace=replace)
+
+    def insert_parametric(self, recipe):
+        """Reconstruct a model whose parameters are evaluated in SolidCraft."""
+        from solidcraft_recipe import insert_live
+        return insert_live(self, recipe)
 
 
 def connect_or_launch(log_dir):

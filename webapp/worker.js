@@ -95,7 +95,11 @@ self.onmessage = event => {
         body = {...payload};
         delete body.preview_png;
       }
-      const response = JSON.parse(previewProxy ? bridge.dispatch(method, JSON.stringify(body), previewProxy) : bridge.dispatch(method, JSON.stringify(body)));
+      // Preserve integer digits and float tokens from the file until Python
+      // has validated the original project and its component signatures.
+      const rawProject = method === 'import_project' && typeof body === 'string';
+      const response = JSON.parse(rawProject ? bridge.dispatch('import_project_json', body) :
+        previewProxy ? bridge.dispatch(method, JSON.stringify(body), previewProxy) : bridge.dispatch(method, JSON.stringify(body)));
       if (!response.ok) {
         self.postMessage({type: 'error', id, error: response.error});
         return;

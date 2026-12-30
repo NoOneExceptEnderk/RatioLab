@@ -1,0 +1,130 @@
+// SPDX-FileCopyrightText: 2026 NoOneExceptEnderk
+// SPDX-License-Identifier: GPL-3.0-only
+import assert from 'node:assert/strict';
+import {BrowserDocument, storage, dropStage, stageDegrees} from '../webapp/document.js';
+import {ModelViewer} from '../webapp/viewer.js';
+import {normalizePreferences} from '../webapp/preferences.js';
+import * as placement from '../webapp/document.js';
+assert.equal(normalizePreferences({}).stage_snap,true);
+for(const bad of [0,361,Infinity,'5'])assert.equal(normalizePreferences({stage_increment:bad}).stage_increment,15);
+assert.equal(normalizePreferences({stage_increment:2.75}).stage_increment,2.75);
+assert.equal(placement.stageIncrement('360.000000000000001'),null);
+assert.equal(placement.stageIncrement('0,35'),.35);
+for(const angle of ['90.','9.E+1','+0.9e2','900.e-1']){
+  assert.equal(placement.decimalIdentity(angle),'9e1');
+  assert.equal(placement.stagePlacement(angle,7.5,15).text,'105');
+}
+for(const bad of ['.', '9.e','2..','1e99999999'])assert.equal(placement.decimalIdentity(bad),null);
+for(const [start,delta,step,text] of [['-2',-5.5,15,'-15'],['1',6.5,15,'15'],['359',4,7,'364'],
+  ['-720',-.15,.1,'-720.2'],['360000000000000000032.125',1,15,'360000000000000000030'],
+  ['-360.25',-2.125,0,'-362.375']]){
+  assert.equal(placement.stagePlacement(start,delta,step).text,text);
+}
+assert.equal(placement.stagePlacement('359',4,7).delta,5);
+assert.equal(placement.stagePlacement('720.25',10,15).text,'735');
+assert.equal(placement.stagePlacement('359',4,7).ticks.includes(5),true);
+assert.equal(placement.stagePlacement('0',0,1e-305).ticks.length,72);
+assert.equal(placement.stagePlacement('1e512',17,7).text,String((10n**512n+20n)/7n*7n%360n));
+assert.equal(placement.stagePlacement('-1e512',-.25,0).text,String(-(10n**512n%360n))+'.25');
+for(const original of ['1e-512','1e-600']){
+  assert.equal(placement.stagePlacement(original,24.5,0).text,'24.5');
+  assert.equal(placement.stagePlacement(original,24.5,15).text,'30');
+}
+assert.equal(placement.stagePlacement('-1e-600',7.5,15).text,'0');
+const schema={key:'parallel',fields:['input_rpm','module'].map(key=>({key,type:'number',minimum:0})),options:[],defaults:{module:2,input_rpm:1200}};
+const row=(module)=>({family:'parallel',angle:0,parameters:{input_rpm:1200,module}});
+const doc=new BrowserDocument();
+doc.replace('rack',schema);
+doc.editNumber('module','1.00000000000000001');
+doc.selectModel('parallel',schema);
+doc.markSaved();
+const order=[0,1,2,3];
+assert.equal(stageDegrees('360000000000000000032.125'),32.125);
+assert.equal(stageDegrees('-360000000000000000032.125'),-32.125);
+assert.deepEqual(dropStage(order,1,3),[0,2,1,3]);
+for(const gap of [1,2]) assert.deepEqual(dropStage(order,1,gap),order);
+assert.deepEqual(dropStage(order,3,0),[3,0,1,2]);
+assert.deepEqual(dropStage(order,0,4),[1,2,3,0]);
+const stages=[row(2),row(3)];
+doc.acceptStages({stages},[schema,schema],1,[0]);
+assert.equal(doc.entries.module.exact,3);
+doc.undo();assert.equal(doc.dirty,false);assert.equal(doc.stages,undefined);
+doc.redo();doc.markSaved();doc.selectStage(0);assert.equal(doc.dirty,false);
+doc.selectStage(1);doc.editNumber('input_rpm','-');assert.ok(doc.dirty);
+const restored=new BrowserDocument();restored.replace('parallel',schema,{},'test',{recovery:doc.recovery()});
+assert.equal(restored.rpmEntry.text,'-');restored.undo();assert.equal(restored.active,1);assert.equal(restored.dirty,false);
+restored.editNumber('input_rpm','-70.00000000000000001');
+const pending=new BrowserDocument();
+pending.replace('parallel',schema,{},'pending',{recovery:restored.recovery()});
+assert.equal(pending.rpmEntry.text,'-70.00000000000000001');
+assert.equal(pending.active,1);
+assert(pending.undo());assert.equal(pending.rpmEntry.exact,1200);
+assert.equal(pending.dirty,false);
+const rows=restored.stageValues(restored.values(schema).values);
+assert.equal(rows[0].parameters.input_rpm,-70);assert.equal(rows[0].parameters._decimal_inputs.input_rpm,'-70.00000000000000001');
+assert.equal(rows[1].parameters.input_rpm,1200);
+restored.syncStages({stages:rows});
+restored.editNumber('module','2.00000000000000001');
+const edited=restored.stageValues(restored.values(schema).values);
+assert.equal(edited[1].parameters._decimal_inputs.module,'2.00000000000000001');
+assert.equal(edited[1].parameters._decimal_inputs.input_rpm,undefined);
+restored.syncStages({stages:edited});
+restored.acceptStages({stages:edited.slice().reverse()},[schema,schema],0,[1,0]);
+assert.equal(restored.entries.module.text,'2.00000000000000001');
+assert(restored.undo());assert.equal(restored.active,1);
+assert.equal(restored.entries.module.text,'2.00000000000000001');
+restored.acceptStages({family:'parallel',values:edited[1].parameters},[schema],0,[null,0]);
+restored.selectModel('rack',schema);
+assert.equal(restored.entries.module.text,'1.00000000000000001');
+const loadSchema={...schema,defaults:{...schema.defaults,input_torque:1,efficiency:90},
+  fields:[...schema.fields,...['input_torque','efficiency'].map(key=>({key,type:'number'}))]};
+const drive=new BrowserDocument();
+const loadRows=[row(2),row(3)];
+Object.assign(loadRows[0].parameters,{input_torque:8,efficiency:90});
+Object.assign(loadRows[1].parameters,{input_torque:12,efficiency:70,_decimal_inputs:{efficiency:'70.00000000000000001'}});
+drive.acceptStages({stages:loadRows},[loadSchema,loadSchema],1,[],{opening:true});
+assert.equal(drive.entries.input_torque.text,'8');
+assert.equal(drive.values(loadSchema).values.efficiency,90);
+assert.equal(drive.dirty,false);
+// Simulate a recovery written before loads were shared between editors.
+const legacy=drive.recovery();
+Object.values(legacy.state.editors[1].contexts)[0].input_torque={text:'12',exact:12,typed:false};
+const {cursor,...saved}=legacy.state;
+legacy.saved=JSON.stringify(saved);
+legacy.undo=structuredClone(legacy.state);
+const recovered=new BrowserDocument();
+recovered.replace('parallel',loadSchema,{},'old draft',{recovery:legacy});
+assert.equal(recovered.dirty,false);
+assert.equal(recovered.entries.input_torque.text,'8');
+recovered.editNumber('module','4');
+assert.equal(recovered.stageValues(recovered.values(loadSchema).values)[0].parameters.input_torque,8);
+assert(recovered.undo());assert(recovered.undo());
+assert.equal(recovered.entries.input_torque.text,'8');
+assert.equal(recovered.dirty,false);
+drive.editNumber('input_torque','10.00000000000000001');
+drive.editNumber('efficiency','80');
+drive.editNumber('module','3.00000000000000001');
+const changed=drive.stageValues(drive.values(loadSchema).values);
+assert.equal(changed[0].parameters.input_torque,10);
+assert.equal(changed[0].parameters.efficiency,80);
+assert.deepEqual(changed[0].parameters._decimal_inputs,{input_torque:'10.00000000000000001'});
+assert.deepEqual(changed[1].parameters._decimal_inputs,{efficiency:'70.00000000000000001',module:'3.00000000000000001'});
+assert.equal(changed[1].parameters.input_torque,12);
+drive.syncStages({stages:changed});
+drive.selectStage(0);
+assert.equal(drive.entries.input_torque.text,'10.00000000000000001');
+assert.equal(drive.values(loadSchema).values.efficiency,80);
+drive.acceptStages({family:'parallel',values:changed[0].parameters},[loadSchema],0,[null,0]);
+assert.equal(drive.entries.efficiency.text,'80');
+assert.equal(drive.values(loadSchema).values._decimal_inputs.input_torque,'10.00000000000000001');
+const viewer=Object.create(ModelViewer.prototype);
+viewer.design={analysis:{stage_chain:{stages:[0,1,2,3].map(i=>({part_indices:[i]}))}}};
+viewer.setStageView(1,false,true,false);assert.deepEqual([...viewer.stageGhosts],[0]);
+viewer.setStageView(1,false,false,true);assert.deepEqual([...viewer.stageGhosts],[2]);assert.deepEqual([...viewer.stageFocus],[1]);
+viewer.setStageView(1,true,true,true);assert.equal(viewer.stageFocus,null);
+Object.assign(viewer,{yaw:.2,pitch:-.5,roll:.1,center:[0,0,0],panOffset:[0,0,0],radius:100,explodedRadius:100,zoom:1,explosion:0});
+const orbit=viewer.stageOrbit({handle:[0,10,0],input:{origin:[0,0,0],direction:[1,0,0]}},800,400);
+assert(Math.abs(orbit.delta(...viewer.projectPoint([0,0,10],800,400))-Math.PI/2)<1e-10);
+const data=new Map();globalThis.localStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
+for(const format of ['solidcraft-riduttori/1','ratiolab-stage-chain/1'])storage.remember(format,{format});
+assert.equal(storage.recent().length,2);

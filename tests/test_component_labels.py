@@ -135,6 +135,74 @@ class ComponentLabelGuiTests(unittest.TestCase):
             c.select((0,));self.assertGreater(info.call_count,0)
             self.assertTrue(all(call.args==(part,) for call in info.call_args_list))
 
+    def test_selection_translates_titles_and_roles_but_keeps_source_data(self):
+        from ui_language import catalog
+        a, c = self.app, self.c
+        self.addCleanup(a.language.change, 'en')
+        name, code = 'Wheel · Gear\nWheel {arg0}', 'Wheel · Gear\n{message1}'
+        with patch.object(a.design.parts[0], 'name', 'Pinion'), \
+             patch.object(a.design.parts[1], 'name', name), \
+             patch.object(a.design.parts[1], 'procurement', {'code': code}):
+            c.populate()
+            c.select((0, 1, 2))
+            c.isolate()
+            english = c.detail.get_text()
+            self.assertIn(f'Source name: {name} · role: gear · BOM code: {code}', english)
+            size, low, high = english.splitlines()[2].partition(': ')[2].split(' · ')
+            bounds = size, low.removeprefix('min '), high.removeprefix('max ')
+            row = c.list.get_row_at_index(1)
+            with patch('bom.part_info', side_effect=AssertionError('recomputed BOM')), \
+                 patch('components_ui.geometry.dimensions', side_effect=AssertionError('recomputed bounds')):
+                for lang, title in [('it', 'Pignone'), ('zh-CN', '小齿轮'), ('en', 'Pinion')]:
+                    a.language.change(lang)
+                    role = 'gear' if lang == 'en' else catalog()['translations'][lang]['Gear']
+                    with self.subTest(language=lang):
+                        self.assertIn('001 ' + title, c.summary.get_text())
+                        self.assertIn(' · +1 · ', c.summary.get_text())
+                        self.assertIn('001 ' + title + '\n', c.detail.get_text())
+                        self.assertIn(name, row.get_tooltip_text())
+                        self.assertIn(role, row.get_tooltip_text())
+                        for literal in (name, code, role, *bounds):
+                            self.assertIn(literal, c.detail.get_text())
+                        self.assertTrue(c.current())
+                        self.assertEqual(c.selected, (0, 1, 2))
+            self.assertEqual(c.detail.get_text(), english)
+            c.window.close()
+            a.language.change('it')
+            c.open()
+            a.language.refresh(include_collapsed=True)
+            self.assertIn('001 Pignone', c.summary.get_text())
+            self.assertIn(code, c.detail.get_text())
+            self.assertNotIn('isolato', c.summary.get_text())
+            c.select(())
+            self.assertIn('Ctrl/Maiusc', c.summary.get_text())
+
+    def test_measurement_translates_captions_only_and_keeps_each_pick(self):
+        a, c = self.app, self.c
+        self.addCleanup(a.language.change, 'en')
+        name = 'Wheel · Gear\nWheel {arg0}'
+        c.measure.set_active(True)
+        with patch.object(a.design.parts[0], 'name', name):
+            c.record(0, (1.23456789, 0, -.000002))
+            first = f'A · 001 {name} · XYZ (1.234568, 0.000000, -0.000002) mm'
+            a.language.change('it')
+            with self.subTest(points=1):
+                self.assertIn(first, c.measure_text.get_text())
+            c.record(1, (1.23456789, 1, -.000002))
+            for lang in ('it', 'zh-CN', 'en'):
+                a.language.change(lang)
+                a.language.refresh(include_collapsed=True)
+                reading = c.measure_text.get_text()
+                with self.subTest(points=2, language=lang):
+                    self.assertIn(first, reading)
+                    self.assertIn('B − A · ΔXYZ: (0.000000, 1.000000, 0.000000) mm', reading)
+                    self.assertIn('1.000000 mm', reading)
+                    if lang == 'it':
+                        self.assertIn('Fase 0°', reading)
+                    self.assertEqual(len(c.points), 2)
+            c.clear_points()
+            self.assertIn('No measurement', c.measure_text.get_text())
+
     def test_all_selected_export_actions_focus_and_scroll_inside_real_viewport(self):
         a=self.app;c=self.c;a.text_size.set_selected(2)
         monitor=Gdk.Display.get_default().get_monitor_at_surface(a.win.get_surface())

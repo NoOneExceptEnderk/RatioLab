@@ -10,10 +10,49 @@ from math import atan,cos,sin,sqrt,hypot
 
 import cad_contract as cad
 from geometry import generate
-from solidcraft_recipe import compile,insert
+from solidcraft_recipe import compile,compile_live,insert
 
 
 class MathematicalCADTests(unittest.TestCase):
+    def test_equation_import_numbers_parts_in_the_active_document(self):
+        recipe = cad.create('parallel', {'variant': 'two_stage'})
+        result = compile_live(recipe, taken=['spurmodule1', 'SpurBoreDiameter3', 'HelicalModule9'])
+        steps = result['commands']
+        parameters = [step['params'] for step in steps if step['command'] == 'parameters.add']
+        modules = [parameter['name'] for parameter in parameters if 'Module' in parameter['name']]
+        self.assertEqual(modules, ['SpurModule4', 'SpurModule5', 'SpurModule6', 'SpurModule7'])
+        self.assertEqual(len(result['bodies']), len(recipe['components']))
+        self.assertIn('ShaftOuterRadius1', [parameter['name'] for parameter in parameters])
+        self.assertIn('HubBoreRadius1', [parameter['name'] for parameter in parameters])
+        patterns = [step['params']['count'] for step in steps if step['command'] == 'sketch.pattern.circular']
+        self.assertEqual(patterns, ['SpurTeeth4', 'SpurTeeth5', 'SpurTeeth6', 'SpurTeeth7'])
+        self.assertTrue(any(step['command'] == 'sketch.equation_curve' for step in steps))
+        self.assertFalse(any(step['command'] == 'file.insert_step' for step in steps))
+
+    def test_equation_import_preserves_decimal_source_and_rejects_unimplemented_geometry(self):
+        recipe = cad.create('spur', {'module':'2.00000000000000000001'})
+        result = compile_live(recipe)
+        module = next(step['params'] for step in result['commands'] if step['params'].get('name') == 'SpurModule1')
+        self.assertEqual(module['expression'], '2.00000000000000000001 mm')
+        with self.assertRaisesRegex(ValueError, 'undercut'):
+            compile_live(cad.create('spur', {'teeth':12,'module':1,'bore':0}))
+        helical = compile_live(cad.create('helical'), taken=['SpurModule5', 'HelicalModule1'])
+        commands = helical['commands']
+        self.assertTrue(any(step['params'].get('name') == 'HelicalModule2' for step in commands))
+        self.assertIn('HelicalHelixAngle2', next(step['params']['twist'] for step in commands
+                                                if step['command'] == 'solid.sweep'))
+        with self.assertRaisesRegex(ValueError, 'not yet qualified'):
+            compile_live(cad.create('double'))
+
+    def test_single_stage_parametric_recipe_matches_ratio_lab_placements(self):
+        values = {'variant': 'spur', 'center_extra': 0.4, 'output_bore': 0}
+        recipe = cad.create('parallel', values)
+        design = generate('parallel', values)
+        self.assertEqual([p['name'] for p in recipe['components']], [p.name for p in design.parts])
+        self.assertEqual([p['placement']['center_mm'] for p in recipe['components']],
+                         [list(p.center) for p in design.parts])
+        self.assertEqual(len(compile_live(recipe)['bodies']), len(design.parts))
+
     def test_no_preview_dependency_and_exact_normal_sources(self):
         with patch('geometry.generate',side_effect=AssertionError('preview construction called')),patch('geometry.gear_part',side_effect=AssertionError('sampled profile called')):
             recipe=cad.create('spur',dict(module='2.00000000000000000001'))

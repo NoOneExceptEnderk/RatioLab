@@ -38,7 +38,14 @@ class ComponentGuiTests(unittest.TestCase):
 
     def xy(self,q):
         c=self.app.canvas;s=c.scene
-        return project(q,s.center,s.radius,c.zoom,c.yaw,c.tilt,c.get_width(),c.get_height())
+        # Derive click positions independently of the camera correction. The
+        # components inspector centres the drawing in the unobstructed area.
+        x,y=project(q,s.center,s.radius,c.zoom,c.yaw,c.tilt,c.get_width(),c.get_height())
+        if self.c.window and self.c.window.get_mapped() and not self.app.tools.expanded:
+            ok,rect=self.app.tools.box.compute_bounds(c)
+            self.assertTrue(ok)
+            x-=(c.get_width()-round(rect.get_x()))/2
+        return x,y
 
     def click(self,q,multi=False):self.app.canvas.emit('component-click',*self.xy(q),multi);pump(.02)
 
@@ -81,6 +88,36 @@ class ComponentGuiTests(unittest.TestCase):
         a.canvas.show_inspection(.4,(0,1));self.assertIsNone(c.saved_filters);self.assertIsNone(a.canvas.isolated_indices)
         a.interference.restore_view();self.assertIsNone(a.canvas.inspection_phase)
 
+    def test_closing_isolated_components_keeps_current_motion_markers(self):
+        app, components = self.app, self.c
+        self.addCleanup(app.view_menu.set_active, app.view_menu.get_active())
+        app.view_menu.set_active(True)
+        dimples = app.view_options['phase_dimples']
+        lines = app.view_options['phase_lines']
+        for check in (dimples, lines):
+            self.assertTrue(wait_until(check.get_mapped))
+            self.addCleanup(check.set_active, check.get_active())
+        app.view_menu.set_active(False)
+        token = app.document.token
+        for dots_on, lines_on, mode in ((False, False, 'none'), (True, False, 'dimples'),
+                                        (False, True, 'lines'), (True, True, 'both')):
+            with self.subTest(mode=mode):
+                dimples.set_active(not dots_on)
+                lines.set_active(not lines_on)
+                components.open()
+                components.select((0,))
+                components.isolate_button.emit('clicked')
+                self.assertEqual(app.canvas.isolated_indices, (0,))
+                dimples.set_active(dots_on)
+                lines.set_active(lines_on)
+                components.window.close()
+                self.assertTrue(wait_until(lambda: components.window is None))
+                self.assertIsNone(app.canvas.isolated_indices)
+                self.assertFalse(app.canvas.show_support or app.canvas.show_housing)
+                self.assertEqual((dimples.get_active(), lines.get_active()), (dots_on, lines_on))
+                self.assertEqual(app.canvas.phase_marks, mode)
+        self.assertEqual(app.document.token, token)
+
     def test_rigid_motion_freeze_measure_clear_and_nonrigid_reason(self):
         a=self.app;c=self.c;a.canvas.motion_enabled=True;a.canvas.motion_phase=.4;a.canvas.queue_render();pump(.08)
         a.canvas.set_motion_playing(True);pump(.08);self.click((10,0,10));self.assertFalse(a.canvas.motion_playing);self.assertTrue(c.selected)
@@ -99,8 +136,14 @@ class ComponentGuiTests(unittest.TestCase):
         preview = a.canvas.design
         self.assertIsNotNone(accepted)
         a.inputs['module'].set_text('-');self.assertFalse(c.selected);self.assertIsNone(c.revision)
-        pump(.15)
+        # During debounce the accepted model still exists but is not exportable.
+        self.assertTrue(a.pending)
         self.assertIs(a.design, accepted)
+        self.assertFalse(a.export_menu.get_sensitive())
+        self.assertTrue(wait_until(lambda:not a.pending))
+        self.assertIsNone(a.design)
+        self.assertTrue(a.field_feedback['module'].get_visible())
+        self.assertEqual(a.inputs['module'].get_text(), '-')
         self.assertIs(a.canvas.design, preview)
         self.assertFalse(a.export_menu.get_sensitive())
         self.assertFalse(c.export_buttons[0].get_sensitive())

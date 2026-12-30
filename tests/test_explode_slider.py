@@ -216,7 +216,11 @@ class ExplodeSliderGuiTests(unittest.TestCase):
         a.canvas.view('top');a.pick_mode.set_selected(1)
         a.components.open();a.components.measure.set_active(False)
         a.output_dir=Path(self.temp.name)/self._testMethodName
-        self.pump(.06)
+        # Picking needs the inspector's first layout and the final top view.
+        # Package previews are synchronous only with an allocated framebuffer.
+        c=a.canvas
+        self.assertTrue(self.wait_until(lambda: c.get_width()>0 and c.get_height()>0
+                        and c.inspector_inset>0 and c.camera_transition is None))
 
     def png(self):
         result=[];self.app.canvas.capture_png(lambda data,error:result.append((data,error)))
@@ -225,8 +229,14 @@ class ExplodeSliderGuiTests(unittest.TestCase):
 
     def click(self,q):
         c=self.app.canvas;s=c.scene
-        xy=cg.project(q,s.center,s.radius,c.zoom,c.yaw,c.tilt,c.get_width(),c.get_height())
-        c.emit('component-click',*xy,False)
+        x,y=cg.project(q,s.center,s.radius,c.zoom,c.yaw,c.tilt,c.get_width(),c.get_height(),c.roll)
+        # The visible assembly is centred to the left of the inspector.
+        self.assertTrue(self.app.components.window.get_mapped())
+        ok,rect=self.app.tools.box.compute_bounds(c)
+        self.assertTrue(ok)
+        inset=c.get_width()-round(rect.get_x())
+        self.assertGreater(inset,0)
+        c.emit('component-click',x-inset/2,y,False)
 
     def test_slider_sweep_reuses_gpu_mesh_and_stable_framing(self):
         import preview3d

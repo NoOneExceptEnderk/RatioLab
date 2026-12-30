@@ -17,6 +17,41 @@ class WorkspaceLifecycleTests(unittest.TestCase):
     close_apps = fixtures.WorkspaceThemePreferencesTests.close_apps
     launch = fixtures.WorkspaceThemePreferencesTests.launch
 
+    def test_close_multistage_tab_releases_hidden_manager(self):
+        from test_stage_ui import project
+        a = self.launch()
+        first, main = a.document, a.canvas
+        a.new_tab()
+        a.load_config_data(project('parallel', 'planetary'))
+        a.stage_ui.present()
+        manager, auxiliary = a.stage_ui.manager, a.stage_ui.workbench.canvas
+        self.assertTrue(wait_until(lambda: auxiliary.render_serial))
+        manager.close()
+        a.close_tab(a.document.identity)
+        self.assertNotIn(manager, a.get_windows())
+        self.assertIsNone(auxiliary.gl)
+        self.assertIs(a.document, first)
+        self.assertIs(a.canvas, main)
+        self.assertIsNotNone(main.gl)
+        a.win.close()
+        self.assertFalse(a.get_windows())
+
+    def test_clean_close_finishes_without_an_unhandled_gtk_callback_error(self):
+        app = self.launch()
+        # PyGObject forwards callback errors to the hook instead of the caller.
+        with patch('sys.excepthook') as error:
+            app.win.close()
+        error.assert_not_called()
+        self.assertFalse(app.project_alive)
+        self.assertFalse(app.win.get_visible())
+
+    def test_late_activation_does_not_show_a_retired_workspace(self):
+        app = self.launch()
+        app.win.destroy()
+        self.assertTrue(app.geometry_worker.closed)
+        app.activate()
+        self.assertFalse(app.win.get_visible())
+
     def test_destroy_releases_style_worker_and_ticks_without_stopping_other_workspace(self):
         first = self.launch()
         first.canvas.set_motion_playing(True)

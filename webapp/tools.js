@@ -63,10 +63,8 @@ export function initTools(api) {
   let active=null,recovery=null,recoveryMessage=null,preview=null,savedView=null,inspectionSerial=0,pickSerial=0,samples=[],pickMessage='',nominalInspection=false;
   let savedIsolation = null;
   const current=()=>api.snapshot();
-  const searchContext=snapshot=>JSON.stringify([snapshot.token.identity,snapshot.family,snapshot.parameters.variant,
-    snapshot.parameters.double_style,snapshot.parameters.io_scheme,snapshot.parameters.io_scheme2,
-    snapshot.parameters.bearing_mode,snapshot.parameters.bearing,snapshot.parameters.input_shaft_profile,
-    snapshot.parameters.output_shaft_profile,snapshot.parameters.eccentric_design]);
+  const searchContext=snapshot=>JSON.stringify([snapshot.token.identity,snapshot.family,
+    Object.entries(snapshot.parameters).filter(([,v])=>typeof v==='string'||typeof v==='boolean').sort()]);
   function button(text,action,cls='') {const b=el('button',text,cls);b.type='button';b.addEventListener('click',action);return b;}
   function field(panel,key,label,value,{integer=false,select=null}={}) {
     const row=el('label',null,'tool-field'),name=el('span',label),input=el(select?'select':'input');
@@ -147,8 +145,9 @@ export function initTools(api) {
   function controls() {
     for(const p of panels.values()) {
       const capability=current()?.design.tool_capabilities?.[p.key];
-      p.run.disabled=!!state.run || !!recovery || !current() || capability?.available===false || p.key==='search' && (!p.searchSchema?.supported || p.schemaLoading);
+      p.run.disabled=!!state.run || !!recovery || !current() || capability?.available===false || p.key==='search' && (!p.searchSchema?.supported || p.schemaLoading || !!p.schemaError);
       p.run.title=capability?.reason??'';
+      if(p.modeButton)p.modeButton.disabled=!!p.schemaLoading;
       p.cancel.disabled=state.run?.panel!==p.key;
       if(p.apply)p.apply.disabled=!state.usable() || state.result.panel!==p.key || p.key==='search' && (p.selected==null || !Object.keys(state.result.data.proposals[p.selected]?.changes??{}).length) || p.key==='backlash' && !state.result?.data.applicable;
       for(const b of p.downloads)b.disabled=!state.usable() || state.result.panel!==p.key;
@@ -272,10 +271,12 @@ export function initTools(api) {
     if(p.key==='search') {
       if(p.quickMode)return quickPayload(p);
       const grids={};for(const [key,d] of p.axes){const grid=axisGrid(d);if(grid!=null)grids[key]=grid;}
-      if(!Object.keys(grids).length)throw Error('Choose Range or Custom for at least one parameter. Locked parameters stay at the current model.');
+      if(!Object.keys(grids).length && !p.searchSchema.construction_changed)throw Error('Choose Range or Custom for at least one parameter. Locked parameters stay at the current model.');
       const ranking=p.fields.ranking.input.value,minimum=value(p,'min_profile_contact');
       if((ranking==='contact'||minimum>0)&&!['parallel','internal','planetary'].includes(current()?.family))throw Error('Usable profile contact comparison requires cylindrical parallel, internal or planetary meshes.');
-      return {grids,settings:{target:value(p,'target'),tolerance_percent:value(p,'tolerance_percent'),direction:p.fields.direction.input.value,max_xyz:['x','y','z'].map(key=>value(p,key)),max_candidates:value(p,'max_candidates'),max_seconds:value(p,'max_seconds'),max_results:value(p,'max_results'),ranking,min_profile_contact:minimum}};
+      const limit=key=>p.fields[key].input.value.trim()==='∞'?Number.MAX_VALUE:value(p,key);
+      const diameter=p.searchSchema.quick?.radial && p.fields.diameter.input.value.trim()?value(p,'diameter'):null;
+      return {variant:p.advancedVariant,construction:constructionOptions(p),grids,settings:{max_diameter:diameter,target:value(p,'target'),tolerance_percent:value(p,'tolerance_percent'),direction:p.fields.direction.input.value,max_xyz:['x','y','z'].map(limit),max_candidates:value(p,'max_candidates'),max_seconds:value(p,'max_seconds'),max_results:value(p,'max_results'),ranking,min_profile_contact:minimum}};
     }
     const payload={settings:settings(p)};if(p.key==='backlash')payload.desired_backlash_mm=value(p,'desired_backlash_mm');return payload;
   }
@@ -329,12 +330,16 @@ export function initTools(api) {
     if(p.key==='search') {
       p.form.open=false;
       const outcome=d.reason==='cancelled'?'Search cancelled':d.complete?'Complete finite search':'PARTIAL search';
-      const lines=[`${outcome}\n${d.visited}/${d.total} candidates · ${d.proposals.length} retained proposals`];
+      const phase=d.exclusions?.['planet phasing']||0;
+      const counts=d.exact_counts??{covered:d.visited+(d.pruned||0)+phase,total:d.total,pruned:d.pruned||0};
+      const lines=[`${outcome}\n${counts.covered}/${counts.total} candidates · ${d.proposals.length} retained proposals`];
+      if(d.pruned)lines.push(`${counts.pruned} excluded by ratio · ${d.generated} geometry trials`);
+      if(phase)lines.push(`${counts.phase??phase} excluded by planet spacing`);
       if(d.reason && d.reason!=='cancelled')lines.push(d.reason);
       if(d.quick && !d.proposals.length){
         lines.push(d.complete?'No matching proposals.':'No proposals found in the candidates visited so far.');
         if(d.exclusions?.['size limits'])lines.push('Generated candidates exceeded the size limit.');
-        if(d.complete && !d.total)lines.push('No tooth counts in the automatic ranges matched the ratio and construction.');
+        if(d.complete && counts.pruned===counts.total)lines.push('No tooth counts in the automatic ranges matched the ratio and construction.');
         const error=Object.keys(d.geometry_errors??{})[0];if(error)lines.push(error);
       }
       if(d.quick)lines.push(`Automatic ranges · ±${d.settings.tolerance_percent}% ratio`);
@@ -367,10 +372,29 @@ export function initTools(api) {
           const counts=(p.searchSchema?.variables??[]).filter(spec=>spec.integer && row.values[spec.key]!=null)
             .map(spec=>spec.label+' '+row.values[spec.key]);
           if(counts.length)b.append(el('div',counts.join(' · ')));
+          for(const [title,oldValue,newValue] of row.dimension_changes??[]){
+            const line=el('div');
+            const change=oldValue==null?significantText(newValue,6):`${significantText(oldValue,6)} → ${significantText(newValue,6)}`;
+            line.append(el('span',title),el('span',' '+change));
+            b.append(line);
+          }
         }else b.append(el('div',`Overall XYZ: ${row.xyz.map(value => significantText(value, 6)).join(' × ')} mm`),el('div',quality));
         if(!d.quick && Object.keys(row.changes).length){b.append(el('div','Current → Proposed'));for(const [key,change] of Object.entries(row.changes)){
-          const line=el('div');line.append(el('span',labels.get(key)??key),el('span',`: ${significantText(Array.isArray(change)?change[0]:current()?.parameters[key], 10)} → ${significantText(Array.isArray(change)?change[1]:change, 10)}`));b.append(line);
+          const field=p.searchSchema?.construction_fields?.find(s=>s.key===key);
+          const choices=new Map(field?.choices??[]);
+          const show=v=>choices.get(v)??(typeof v==='number'?significantText(v,10):String(v??'—'));
+          const line=el('div');
+          line.append(el('span',field?.label??labels.get(key)??key),el('span',' '),
+            el('span',show(Array.isArray(change)?change[0]:current()?.parameters[key])),el('span',' → '),
+            el('span',show(Array.isArray(change)?change[1]:change)));b.append(line);
         }}else if(!Object.keys(row.changes).length)b.append(el('div','Current parameters (no change)'));
+        if(row.comparison?.components){
+          for(const [title,quantity] of row.comparison.components){
+            const part=el('div');
+            part.append(el('span',quantity+' × '),el('span',title));b.append(part);
+          }
+          if(!row.comparison.components.length)b.append(el('div','No additional hardware'));
+        }
         b.dataset.proposalIndex=index;b.setAttribute('aria-pressed','false');p.rows.append(b);
       }
       if(d.quick && p.rows.children.length)p.rows.children[0].click();
@@ -406,7 +430,7 @@ export function initTools(api) {
       if(d.center_distance_mm!=null)p.rows.append(el('p',`Current → Proposed\nCentre distance: ${numberText(d.source_center_mm)} → ${numberText(d.center_distance_mm)} mm\nWorking backlash: ${numberText(d.source_backlash_mm)} → ${numberText(d.working_backlash_mm)} mm\nUsable contact ratio: ${numberText(d.usable_contact_total)}`,'tool-summary'));
       if(result.candidate) {
         const canvas=el('canvas');canvas.tabIndex=0;canvas.setAttribute('aria-label','Proposed model · separate nominal preview');p.preview.append(el('p','Proposed model · nominal preview; source unchanged.','tool-note'),canvas);
-        try{preview=new ModelViewer(canvas);preview.guides=false;preview.supports=true;preview.housing=true;preview.setDesign({...result.candidate,buffers:result.buffers});}
+        try{preview=new ModelViewer(canvas,{guides:false});preview.supports=true;preview.housing=true;preview.setDesign({...result.candidate,buffers:result.buffers});}
         catch(error){disposePreview();p.preview.append(el('p','Candidate preview unavailable: '+error.message,'tool-note'));}
       }
     }
@@ -440,7 +464,7 @@ export function initTools(api) {
       const answer=await api.request(run.method,p.key==='search'?{query_id:result.query_id,proposal_index:index}:{proposal_id:result.data.proposal_id});
       if(!state.current(run) || active!==p.key || !state.usable(result))return;
       api.setAnalysisActive(false);
-      if(p.key==='search' && result.data.quick)api.applySearchProposal(answer);
+      if(p.key==='search' && (result.data.quick || answer.schema))api.applySearchProposal(answer);
       else api.applyParameters(p.key==='search'?answer.changes:{center_extra:answer.center_extra});
       state.invalidate();clearResults('Proposal applied · regenerate to run a new query.');
     }catch(error){if(state.current(run)){state.run=null;p.summary.textContent=error.message;}}
@@ -465,48 +489,108 @@ export function initTools(api) {
   }
   function updateSearchDomain(p) {
     if(!p.scope||!p.axes)return;
+    if(p.searchSchema?.assembly_error){p.scope.textContent=p.searchSchema.assembly_error;p.run.disabled=true;return;}
     try{
-      let count=1,varied=0;
+      if(!(value(p,'target')>0))throw Error('Enter a ratio greater than zero.');
+      for(const key of ['x','y','z',...(p.searchSchema?.quick?.radial?['diameter']:[])]){
+        const raw=p.fields[key].input.value.trim();
+        if(key==='diameter'?!raw:raw==='∞')continue;
+        if(!(value(p,key)>0))throw Error('Enter a positive size in mm.');
+      }
+      let count=1n,varied=0;
       for(const [key,d] of p.axes){const values=gridValues(d);if(values!=null){
         const spec=p.axisSpecs?.get(key);
         if(spec&&values.some(v=>v<spec.minimum||v>spec.maximum))throw Error(spec.label+`: Values must be within ${spec.minimum}–${spec.maximum}.`);
         if(spec?.integer&&values.some(v=>!Number.isInteger(v)))throw Error(spec.label+': Use whole numbers for this count.');
-        count*=values.length;varied++;
+        count*=BigInt(values.length);varied++;
       }}
-      p.scope.textContent=varied?`${count.toLocaleString('en-US')} finite candidates · ${varied} parameters vary`:'Choose Range or Custom for at least one parameter. Locked parameters stay at the current model.';
-      if(!varied)p.run.disabled=true;
-    }catch(error){p.scope.textContent=error.message;p.run.disabled=true;}
+      p.scope.textContent=varied || p.searchSchema?.construction_changed?`${count.toLocaleString('en-US')} finite candidates · ${varied} parameters vary`:'Choose Range or Custom for at least one parameter. Locked parameters stay at the current model.';
+      if(!varied && !p.searchSchema?.construction_changed)p.run.disabled=true;
+    }catch(error){p.scope.textContent=error.message;p.summary.textContent=error.message;p.run.disabled=true;}
   }
   function selectedVariants(p) {
-    const values=p.quick.fields;
-    return (p.searchSchema?.quick?.variants??[]).filter(row=>
-      (!values.stages?.input.value || Number(values.stages.input.value)===row.stages) &&
-      (!values.teeth?.input.value || values.teeth.input.value===row.teeth) &&
-      (!values.variant?.input.value || values.variant.input.value===row.value));
+    const rows=p.searchSchema?.quick?.variants??[];
+    const current=rows.find(v=>v.value===p.sourceVariant);
+    if(!current)return [];
+    const draft=p.filters??{};
+    const teeth=draft.teeth??current.teeth;
+    const variant=draft.variant??current.value;
+    const toothFilter=['parallel','planetary','internal','wolfrom'].includes(p.quickFamily);
+    return rows.filter(row=>toothFilter?(!teeth||teeth===row.teeth):(!variant||variant===row.value));
   }
-  function quickPayload(p) {
-    const ratio=p.quick.fields.ratio.input.value.trim();
+  function readRatio(ratio) {
     const parts=ratio.replace('−','-').split(':');
     if(parts.length>2 || ratio.length>64)throw Error('Enter a ratio such as 5:1.');
     const numerator=preciseNumber(parts[0],'Target ratio');
     const denominator=parts.length===2?preciseNumber(parts[1],'Ratio denominator'):1;
     if(!numerator || denominator<=0 || !Number.isFinite(numerator/denominator) || !(Math.abs(numerator/denominator)>0))
       throw Error('Enter a positive ratio magnitude, for example 5:1.');
+    return {target:Math.abs(numerator/denominator),direction:/^[-−]/.test(ratio)?'opposite':ratio.startsWith('+')?'same':'either'};
+  }
+  function constructionOptions(p) {
+    return Object.fromEntries((p.searchSchema?.construction_fields??[]).filter(row=>!row.implicit)
+      .map(row=>[row.key,row.value]));
+  }
+  function quickPayload(p) {
+    const ratio=p.quick.fields.ratio.input.value.trim();
+    readRatio(ratio);
     const variants=selectedVariants(p).map(row=>row.value);
-    if(!variants.length)throw Error('No variant supports the selected construction.');
-    const limits={},construction={};
+    if(!variants.length || p.searchSchema.eligible_variants?.length===0)throw Error('No variant supports the selected construction.');
+    const limits={};
     for(const key of p.searchSchema.quick.radial?['diameter']:['x','y']){
       if(!p.quick.fields[key].input.value.trim()){p.quick.fields[key].input.removeAttribute('aria-invalid');continue;}
       limits[key]=value(p.quick,key);
       if(limits[key]<=0)throw Error('Enter a positive size in mm.');
     }
-    for(const key of ['bearing_mode','bearing','input_shaft_profile','output_shaft_profile']){
-      if(p.quick.fields[key])construction[key]=p.quick.fields[key].input.value;
+    return {ratio,variants,limits,construction:constructionOptions(p),vary_dimensions:p.compact.checked};
+  }
+  function transferEasy(p) {
+    const now={compact:p.compact.checked};
+    for(const key of ['ratio','diameter','x','y'])now[key]=p.quick.fields[key].input.value;
+    const old=p.lastEasy??{};
+    if(old.ratio!==now.ratio){
+      try{
+        const {target,direction}=readRatio(now.ratio.trim());
+        const [numerator,denominator]=now.ratio.trim().replace('−','-').split(':');
+        p.fields.target.input.value=denominator===undefined || preciseNumber(denominator)===1
+          ?numerator.trim().replace(/^[+-]/,''):String(target);
+        p.fields.direction.input.value=direction;
+      }catch{p.fields.target.input.value=now.ratio;}
     }
-    return {ratio,variants,limits,construction};
+    for(const key of (p.searchSchema.quick.radial?['diameter']:['x','y'])){
+      if(old[key]!==now[key])p.fields[key].input.value=now[key].trim()?now[key]:(key==='diameter'?'':'∞');
+    }
+    if(!p.lastEasy){
+      for(const key of (p.searchSchema.quick.radial?['x','y','z']:['z'])){
+        if(!p.editedLimits.has(key) && p.fields[key].input.value==='1000')p.fields[key].input.value='∞';
+      }
+    }
+    if(old.compact!==now.compact){
+      p.fields.ranking.input.value=now.compact?'compact':'ratio';
+      p.sizeMode=now.compact?'range':'locked';
+    }
+    p.lastEasy=now;
   }
   function setSearchMode(p,quick,focus=true) {
-    if(p.quickMode!==quick)drop('Search settings changed · run a new search.');
+    if(p.quickMode!==quick){
+      if(p.quickMode && !quick && p.searchSchema?.supported && current() && p.quickKey===searchContext(current())){
+        const variants=p.searchSchema.eligible_variants??selectedVariants(p).map(v=>v.value);
+        if(!variants.length)return;
+        const picked=state.usable() && state.result.panel===p.key && p.selected!=null
+          ?state.result.data.proposals[p.selected].values:null;
+        const preferred=picked?.variant??p.advancedVariant;
+        p.advancedVariant=variants.includes(preferred)?preferred:variants[0];
+        if(picked && !p.assemblyDirty){
+          // Numeric dimensions keep their own Advanced grids. Only the catalog
+          // selections from the chosen proposal seed the fixed assembly.
+          const draft=Object.fromEntries(Object.entries(picked).filter(([key,v])=>
+            (typeof v==='string'||typeof v==='boolean') && !['variant','io_scheme','io_scheme2','input_shaft_profile','output_shaft_profile'].includes(key)));
+          Object.assign(p.constructionDraft,draft);
+        }
+        transferEasy(p);
+      }
+      drop('Search settings changed · run a new search.');
+    }
     p.quickMode=quick;
     for(const element of [p.form,p.context,p.modelTitle,p.intro,p.settingsTitle,p.resultTitle])element.hidden=quick;
     p.quickForm.hidden=!quick;
@@ -514,7 +598,7 @@ export function initTools(api) {
     p.apply.textContent=quick?'Apply proposal':'Apply selected combination';
     if(!quick)p.form.open=true;
     controls();
-    if(focus)focusSearch(p);
+    if(focus){loadSearch(p);focusSearch(p);}
   }
   function focusSearch(p) {
     const input=p.quickMode?p.quick.fields.ratio.input:p.fields.target.input;
@@ -527,55 +611,40 @@ export function initTools(api) {
     p.quickRows.diameter.hidden=!meta.radial;
     p.quickRows.x.hidden=p.quickRows.y.hidden=meta.radial;
     const key=searchContext(snapshot);
-    if(key===p.quickKey)return;
-    const previous=p.quickContext;
-    const sameDocument=previous?.identity===snapshot.token.identity && previous.family===snapshot.family;
-    if(!sameDocument)for(const name of ['diameter','x','y'])p.quick.fields[name].input.value='';
-    if(!sameDocument || previous.variant!==snapshot.parameters.variant)
-      p.quick.fields.ratio.input.value=String(Math.abs(snapshot.design.analysis.signed_ratio));
-    p.quickContext={identity:snapshot.token.identity,family:snapshot.family,variant:snapshot.parameters.variant};
     p.quickKey=key;
     for(const name of Object.keys(p.quick.fields))if(!p.quickRows[name])delete p.quick.fields[name];
-    p.quickOptions.replaceChildren();
+    p.quickOptions.replaceChildren();p.ioOptions.replaceChildren();
     const base=snapshot.parameters,currentVariant=meta.variants.find(row=>row.value===base.variant);
-    const choices=(parent,name,title,entries,selected)=>{
-      const row=field(p.quick,name,title,selected,{select:entries});parent.append(row);
-      return p.quick.fields[name].input;
+    const choices=(name,title,entries,selected,onSelect)=>{
+      const row=field(p.quick,name,title,selected,{select:entries});
+      (['io_scheme','io_scheme2'].includes(name)?p.ioOptions:p.quickOptions).append(row);
+      const input=p.quick.fields[name].input;
+      input.disabled=entries.length===1;
+      input.addEventListener('change',()=>{
+        onSelect(input.value);
+        edited(p);
+        loadSearch(p);
+      });
     };
     const automatic=entries=>[['','Automatic'],...entries];
-    const stages=[...new Set(meta.variants.map(row=>row.stages))];
-    const teethFamilies=['parallel','planetary','internal','wolfrom'];
-    const links=el('div',null,'quick-construction');
-    const drafts={...base};
-    function connections() {
-      for(const name of ['bearing_mode','bearing',...Object.keys(meta.port_labels)]){
-        if(p.quick.fields[name])drafts[name]=p.quick.fields[name].input.value;
-        delete p.quick.fields[name];
-      }
-      links.replaceChildren();
-      const variants=selectedVariants(p);
-      if(!variants.length)return;
-      const modes=Object.entries(meta.modes).filter(([mode])=>variants.some(row=>row.bearings.includes(mode)));
-      if(modes.length>1){
-        const mode=modes.some(([value])=>value===drafts.bearing_mode)?drafts.bearing_mode:'manual';
-        const input=choices(links,'bearing_mode','Catalog ball bearings',modes,mode);
-        input.addEventListener('change',connections);
-        if(mode!=='manual')choices(links,'bearing','NSK bearing',Object.entries(meta.bearings),drafts.bearing);
-      }else if(meta.fixed_bearing)links.append(el('p','Fixed bearings · '+meta.fixed_bearing,'tool-note'));
-      for(const [port,title] of Object.entries(meta.port_labels)){
-        if(variants.some(row=>row.ports[port]===null))
-          choices(links,port,title,Object.entries(meta.profiles),drafts[port]??'standard');
-        else links.append(el('p',title+' · '+variants[0].ports[port],'tool-note'));
-      }
+    const filters=p.filters;
+    if(p.quickMode){
+      if(['parallel','planetary','internal','wolfrom'].includes(snapshot.family))
+        choices('teeth','Tooth type',automatic(Object.entries(meta.teeth)),filters.teeth??currentVariant.teeth,v=>filters.teeth=v);
+      else if(meta.variants.length>1)
+        choices('variant',snapshot.family==='cycloidal'?'Cycloidal discs':'Tooth type',
+          automatic(meta.variants.map(row=>[row.value,row.label])),filters.variant??base.variant,v=>filters.variant=v);
+    }else{
+      choices('fixed_variant','Construction variant',meta.variants.map(row=>[row.value,row.label]),p.advancedVariant,v=>p.advancedVariant=v);
     }
-    if(stages.length>1)choices(p.quickOptions,'stages','Number of stages',automatic(stages.map(n=>[String(n),String(n)])),
-      String(currentVariant.stages)).addEventListener('change',connections);
-    if(teethFamilies.includes(snapshot.family))
-      choices(p.quickOptions,'teeth','Tooth type',automatic(Object.entries(meta.teeth)),currentVariant.teeth).addEventListener('change',connections);
-    else if(meta.variants.length>1)
-      choices(p.quickOptions,'variant',snapshot.family==='cycloidal'?'Cycloidal discs':'Tooth type',
-        automatic(meta.variants.map(row=>[row.value,row.label])),base.variant).addEventListener('change',connections);
-    p.quickOptions.append(links);connections();
+    for(const spec of p.searchSchema.construction_fields??[]){
+      choices(spec.key,spec.label,spec.choices,spec.value,v=>{
+        p.constructionDraft[spec.key]=typeof spec.value==='boolean'?v==='true':v;
+        if(!['io_scheme','io_scheme2','input_shaft_profile','output_shaft_profile'].includes(spec.key))p.assemblyDirty=true;
+      });
+    }
+    if(p.quickMode)p.quickOptions.append(el('p','Additional components are selected automatically.','tool-note'));
+    else if(meta.fixed_bearing)p.quickOptions.append(el('p','Fixed bearings · '+meta.fixed_bearing,'tool-note'));
   }
   async function showSearchPreview(p,result,index) {
     disposePreview();
@@ -587,8 +656,9 @@ export function initTools(api) {
       const canvas=el('canvas');
       canvas.tabIndex=0;canvas.setAttribute('aria-label','Proposal preview');
       p.preview.replaceChildren(el('p','Proposal preview','tool-note'),canvas);
-      preview=new ModelViewer(canvas);
-      preview.guides=false;preview.supports=true;
+      preview=new ModelViewer(canvas,{guides:false});
+      preview.supports=true;
+      preview.phaseMarks=api.viewer.phaseMarks;
       preview.setDesign({...data.candidate,buffers:data.buffers});
     }catch(error){
       if(state.usable(result) && serial===p.previewSerial && p.selected===index){
@@ -601,37 +671,75 @@ export function initTools(api) {
     if(recovery || state.run || !current())return;
     const snapshot=current(),serial=++p.schemaSerial;
     p.schemaLoading=true;
-    if(searchContext(snapshot)!==p.quickKey){
+    const key=searchContext(snapshot),base=snapshot.parameters;
+    const changedContext=key!==p.quickKey;
+    if(changedContext){
+      const identity=JSON.stringify([snapshot.token.identity,snapshot.family]);
+      if(identity!==p.draftIdentity){
+        for(const name of ['diameter','x','y'])p.quick.fields[name].input.value='';
+        p.compact.checked=true;
+      }
+      if(identity!==p.draftIdentity || p.sourceVariant!==base.variant){
+        const target=String(Math.abs(snapshot.design.analysis.signed_ratio));
+        p.quick.fields.ratio.input.value=target;p.fields.target.input.value=target;
+      }
+      p.draftIdentity=identity;p.sourceVariant=base.variant;p.quickFamily=snapshot.family;
+      p.filters={};p.constructionDraft={};p.assemblyDirty=false;p.lastEasy=null;
+      p.advancedVariant=base.variant;p.sizeMode=null;p.axisDrafts=new Map();
       p.quickForm.hidden=true;
       for(const row of Object.values(p.quickRows))row.hidden=true;
     }
     controls();
     try {
-      const schema=await api.request('search_schema');
+      let variants=[p.advancedVariant];
+      if(p.quickMode && !changedContext) variants=selectedVariants(p).map(v=>v.value);
+      const schema=await api.request('search_schema',{variants,draft:p.constructionDraft,advanced:!p.quickMode});
       if(serial!==p.schemaSerial || !api.matches(snapshot.token))return;
-      const reverseLabels = new Map([['Input pinion teeth', 'Pinion teeth'], ['Driven wheel teeth', 'Wheel teeth']]);
-      p.searchSchema = snapshot.parameters.io_scheme === 'reverse'
-        ? {...schema, variables:schema.variables.map(spec => ({...spec, label:reverseLabels.get(spec.label) ?? spec.label}))}
-        : schema;
+      const reverseLabels=new Map([['Input pinion teeth','Pinion teeth'],['Driven wheel teeth','Wheel teeth']]);
+      const reverse=(schema.construction_fields?.find(row=>row.key==='io_scheme')?.value??base.io_scheme)==='reverse';
+      p.schemaError=null;
+      p.searchSchema=reverse?{...schema,variables:schema.variables.map(s=>({...s,label:reverseLabels.get(s.label)??s.label}))}:schema;
       renderConstruction(p,snapshot);
+      p.constructionBox.hidden=!schema.supported;p.ioOptions.hidden=!schema.supported;
+      p.diameterRow.hidden=!p.searchSchema.quick?.radial;
       p.axisSpecs=new Map(p.searchSchema.variables.map(spec=>[spec.key,spec]));
-      const key=JSON.stringify([snapshot.token.identity,snapshot.family,snapshot.parameters.variant,snapshot.parameters.double_style,snapshot.parameters.io_scheme,snapshot.parameters.io_scheme2]);
-      if(key!==p.formKey){p.axes=new Map();p.formKey=key;p.fields.target.input.value=String(Math.abs(snapshot.design.analysis.signed_ratio)||schema.settings.target);}
+      p.axes=new Map();
       p.axesBox.replaceChildren();
       const more=el('details');more.append(el('summary','More dimensions'));
-      const countKey=key=>/^(pinion\d*|wheel\d*|sun\d*|planet\d*|teeth|pins|starts|output_ring)$/.test(key);
-      for(const spec of [...p.searchSchema.variables].sort((a,b)=>Number(countKey(b.key))-Number(countKey(a.key)))) {
-        let d=p.axes.get(spec.key);if(!d){const count=countKey(spec.key),stride=snapshot.family==='harmonic'?2:1;d={mode:count?'range':'locked',range:[String(count?Math.max(spec.minimum,spec.current-4):spec.current),String(count?Math.min(spec.maximum,spec.current+4):spec.current),String(count?stride:spec.step)],custom:String(spec.current)};p.axes.set(spec.key,d);}
+      const sizeModes=[];
+      for(const spec of [...p.searchSchema.variables].sort((a,b)=>Number(b.vary)-Number(a.vary))) {
+        let d=p.axisDrafts.get(spec.key);
+        if(!d){
+          d={mode:spec.vary?'range':'locked',range:spec.initial_range.map(String),custom:String(spec.current)};
+          p.axisDrafts.set(spec.key,d);
+        }
+        if(!p.quickMode && p.sizeMode && spec.size_parameter && !d.edited)d.mode=p.sizeMode;
+        p.axes.set(spec.key,d);
         const box=el('fieldset',null,'tool-axis');box.append(el('legend',spec.label),el('p',`Current ${spec.current} · allowed ${spec.minimum}–${spec.maximum}`,'tool-note'));
-        const mode=el('select');mode.setAttribute('aria-label',spec.label+' mode');mode.id=`search-axis-${spec.key}`;
+        const message=spec.label;
+        const mode=el('select');mode.setAttribute('aria-label',`${message} grid mode`);mode.id=`search-axis-${spec.key}`;
         for(const [key,title]of [['locked','Locked'],['range','Range'],['custom','Custom']]){const o=el('option',title);o.value=key;mode.append(o);}mode.value=d.mode;
-        const range=el('div',null,'tool-range'),custom=el('input');custom.type='text';custom.value=d.custom;custom.placeholder='20,24,28 or 20:28:2';custom.setAttribute('aria-label',spec.label+' custom grid');
-        for(const [i,title] of ['From','To','Step'].entries()){const label=el('label',title),input=el('input');input.type='text';input.inputMode='decimal';input.value=d.range[i];input.setAttribute('aria-label',spec.label+' '+title);input.addEventListener('input',()=>d.range[i]=input.value);label.append(input);range.append(label);}
-        const visibility=()=>{range.hidden=d.mode!=='range';custom.hidden=d.mode!=='custom';};mode.addEventListener('change',()=>{d.mode=mode.value;visibility();});custom.addEventListener('input',()=>d.custom=custom.value);visibility();box.append(mode,range,custom);(countKey(spec.key)?p.axesBox:more).append(box);
+        const range=el('div',null,'tool-range'),custom=el('input');custom.type='text';custom.value=d.custom;custom.placeholder='20,24,28 or 20:28:2';custom.setAttribute('aria-label',`${message} custom grid`);
+        const limits=[['From',`${message} range: From`],['To',`${message} range: To`],['Step',`${message} range: Step`]];
+        for(const [i,[title,description]] of limits.entries()){
+          const label=el('label',title),input=el('input');
+          input.type='text';input.inputMode='decimal';input.value=d.range[i];input.setAttribute('aria-label',description);
+          input.addEventListener('input',()=>d.range[i]=input.value);label.append(input);range.append(label);
+        }
+        const visibility=()=>{range.hidden=d.mode!=='range';custom.hidden=d.mode!=='custom';};mode.addEventListener('change',()=>{d.mode=mode.value;d.edited=true;visibility();});custom.addEventListener('input',()=>d.custom=custom.value);visibility();box.append(mode,range,custom);(spec.vary?p.axesBox:more).append(box);
+        if(spec.size_parameter)sizeModes.push(mode);
       }
+      if(sizeModes.length)p.axesBox.append(button('Vary size parameters',()=>{
+        for(const mode of sizeModes)if(mode.value==='locked'){
+          mode.value='range';mode.dispatchEvent(new Event('change'));
+        }
+        p.fields.ranking.input.value='compact';
+        more.open=true;
+        edited(p);
+      }));
       p.axesBox.append(more);
       p.gridNote.textContent=schema.supported?'All other dimensions, variants, stages and input/output arrangements stay fixed. Each axis has at most 1000 values.':'This family has no supported single-ratio finite search.';controls();updateSearchDomain(p);
-    }catch(error){if(serial===p.schemaSerial && api.matches(snapshot.token))p.summary.textContent=error.message;}
+    }catch(error){if(serial===p.schemaSerial && api.matches(snapshot.token)){p.schemaError=error.message;p.summary.textContent=error.message;}}
     finally{if(serial===p.schemaSerial){p.schemaLoading=false;p.quickForm.hidden=!p.quickMode;controls();}}
   }
 
@@ -645,10 +753,15 @@ export function initTools(api) {
   m.fields.gauge_mode.input.addEventListener('change',gauge);gauge();
   m.fields.source_index.input.addEventListener('change',()=>{m.recommendedDiameter=undefined;if(m.fields.gauge_mode.input.value==='default')m.fields.gauge_diameter.input.value='';});
   const s=panel('search','Explore explicit finite combinations for a target ratio and nominal overall size. A partial run can retain valid candidates; it does not establish a global optimum.');
-  s.axes=new Map();s.schemaSerial=0;
+  s.axes=new Map();s.editedLimits=new Set();s.schemaSerial=0;
   s.form.append(el('h4','1. Desired ratio'),el('p','Ratio = |input speed / output speed|','tool-note'),field(s,'target','Desired ratio','3'),el('p','For 1:3, enter about 0.333333. Choose the rotation direction separately.','tool-note'),field(s,'tolerance_percent','Allowed error ± (%)','1'),field(s,'direction','Output direction relative to input','either',{select:[['either','Either direction'],['same','Same (+)'],['opposite','Opposite (−)']]}),field(s,'ranking','Compare results by','ratio',{select:[['ratio','Closest ratio'],['compact','Smallest envelope'],['contact','Highest usable contact ratio']]}));
   const size=el('details');size.append(el('summary','Overall size limits (mm)'));s.form.append(size);
-  for(const key of ['x','y','z'])size.append(field(s,key,`Maximum ${key.toUpperCase()} (mm)`,'1000'));
+  s.diameterRow=field(s,'diameter','Maximum diameter (mm)','');size.append(s.diameterRow);
+  for(const key of ['x','y','z']){
+    size.append(field(s,key,`Maximum ${key.toUpperCase()} (mm)`,'1000'));
+    s.fields[key].input.title='Use ∞ for an unrestricted axis.';
+    s.fields[key].input.addEventListener('input',()=>s.editedLimits.add(key));
+  }
   s.form.append(el('p','Size includes all generated components, including supports and housing, in the nominal export pose. It is a sampled envelope, not a motion sweep.','tool-note'));
   s.gridNote=el('p',null,'tool-note');s.axesBox=el('div');s.form.append(el('h4','2. Parameters to explore'),s.gridNote,s.axesBox);
   s.scope=el('p',null,'tool-note');s.form.append(s.scope);
@@ -666,11 +779,17 @@ export function initTools(api) {
     if(name==='ratio')s.quick.fields[name].input.inputMode='text';
     row.hidden=true;s.quickRows[name]=row;s.quickForm.append(row);
   }
-  const construction=el('details');
+  s.compact=el('input');s.compact.type='checkbox';s.compact.id='search-quick-compact';s.compact.checked=true;
+  const compactLabel=el('label');compactLabel.append(s.compact,el('span','Vary dimensions for a smaller envelope'));
+  s.quickForm.append(compactLabel);
+  const construction=el('details');s.constructionBox=construction;
   s.quickOptions=el('div',null,'quick-construction');
   construction.append(el('summary','Construction'),s.quickOptions);
   s.quickError=el('p',null,'tool-note');s.quickError.setAttribute('role','alert');s.quickError.hidden=true;
-  s.quickForm.append(construction,s.quickError);
+  s.quickForm.append(s.quickError);
+  s.ioOptions=el('div',null,'quick-construction');
+  s.root.insertBefore(s.ioOptions,s.form);
+  s.root.insertBefore(construction,s.form);
   s.quickForm.addEventListener('input',()=>edited(s));
   s.quickForm.addEventListener('change',()=>edited(s));
   s.quickForm.addEventListener('keydown',event=>{
@@ -679,7 +798,7 @@ export function initTools(api) {
     }
   });
   s.modeButton=button('Quick search…',()=>setSearchMode(s,!s.quickMode),'flat');
-  s.root.insertBefore(s.quickForm,s.resultTitle);
+  s.root.insertBefore(s.quickForm,s.ioOptions);
   s.root.insertBefore(s.modeButton,s.resultTitle);
   s.previewSerial=0;
   s.preview=el('div',null,'candidate-preview');
@@ -715,6 +834,12 @@ export function initTools(api) {
     }
   });
   api.events.addEventListener('toolclose',()=>{drop('Tool closed.');active=null;leaveMeasurement();restoreView();restoreIsolation();});
+  api.events.addEventListener('phasemarkerschange',() => {
+    if (active === 'search' && preview) {
+      preview.phaseMarks = api.viewer.phaseMarks;
+      preview.render();
+    }
+  });
   api.events.addEventListener('playstart',()=>{clearSamples();restoreView();api.refreshInspection();});
   api.viewer.addEventListener('measurementinvalidate',() => {
     clearSamples();
@@ -804,7 +929,11 @@ export function initTools(api) {
         return;
       }
       if(mode==='select') {
-        const selected=detail.add?new Set(api.viewer.selected):new Set();if(selected.has(hit.hit.source_index))selected.delete(hit.hit.source_index);else selected.add(hit.hit.source_index);api.viewer.setSelection(selected);pickMessage=`${selected.has(hit.hit.source_index)?'Selected':'Deselected'} ${snapshot.design.parts[hit.hit.source_index].name}.`;
+        const selected=detail.add?new Set(api.viewer.selected):new Set();
+        const index=hit.hit.source_index,name=snapshot.design.parts[index].name;
+        if(selected.has(index))selected.delete(index);else selected.add(index);
+        api.viewer.setSelection(selected);
+        pickMessage=selected.has(index)?`Selected ${name}.`:`Deselected ${name}.`;
       } else {
         if(samples.length===2)samples=[];
         samples.push({index:hit.hit.source_index,point:copy(hit.hit.point)});

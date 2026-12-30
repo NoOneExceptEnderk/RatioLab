@@ -10,7 +10,10 @@ Playback uses the actual RPM: 60 rpm corresponds to one input revolution per sec
 
 
 
-Invalid parameters stop animation; correct them to restart it. Start disables the exploded view. Camera, section and visibility remain available during motion.
+Invalid parameters stop animation; correct them to restart it. Start disables
+the exploded view except for [Mixed multistage](mixed.md), where stages can
+remain separated during playback. Camera, section and visibility remain
+available during motion.
 
 <a id="movimenti-rappresentati"></a>
 

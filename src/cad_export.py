@@ -236,10 +236,14 @@ class Writer:
                         for tri in triangles:
                             if dot(cross(sub(tri[1],tri[0]),sub(tri[2],tri[0])),cross(sub(tri[1],tri[0]),sub(tri[2],tri[0])))>1e-24:
                                 faceids.append(self.plane([tri]))
-        for level, circles in (([[*reversed(loop)] for loop in levels[0]],cap_circles[0]), (levels[-1],cap_circles[1])):
+        for index, level in enumerate(([[*reversed(loop)] for loop in levels[0]], levels[-1])):
             # Repeated vertices at station shoulders are omitted just as in faces.
             cleaned = [[q for i,q in enumerate(loop) if q!=loop[i-1]] for loop in level]
-            faceids.append(self.plane(cleaned, circles))
+            if p.end_recess and p.end_recess['cap'] == index:
+                cleaned.extend(p.end_recess['mouths'])
+            faceids.append(self.plane(cleaned, cap_circles[index]))
+        if p.end_recess:
+            faceids.extend(self.plane(face) for face in p.end_recess['faces'])
         shell = self.add("CLOSED_SHELL('',"+self.refs(faceids)+')')
         solid = self.add('MANIFOLD_SOLID_BREP('+self.quote(name)+','+shell+')')
         difference = 0.;wall_metadata=[]
@@ -289,7 +293,7 @@ class Writer:
         return "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('RatioLab: sampled geometry with proven circular walls'),'2;1');\nFILE_NAME('model.step','',(''),(''),'RatioLab','RatioLab','');\nFILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));\nENDSEC;\nDATA;\n"+'\n'.join(f'#{i}={v};' for i,v in enumerate(self.entities,1))+"\nENDSEC;\nEND-ISO-10303-21;\n"
 
 
-def document(parts, indices=None, *, explicit_topology=False):
+def document(parts, indices=None, *, explicit_topology=False, name_prefix=''):
     """Return STEP and approximation metadata; optionally share all planar edges.
 
     Explicit topology keeps sampled geometry unchanged and helps readers that
@@ -302,21 +306,22 @@ def document(parts, indices=None, *, explicit_topology=False):
     if indices is None:indices=range(1,len(parts)+1)
     if len(indices)!=len(parts):raise ValueError('Component index count does not match the parts.')
     for index, p in zip(indices,parts):
-        solid, info = writer.body(p, f'{index:03d} {p.name}', explicit_topology=explicit_topology)
+        solid, info = writer.body(p, f'{name_prefix}{index:03d} {p.name}', explicit_topology=explicit_topology)
         solids.append(solid)
         metadata.append(dict(index=index, name=p.name, profile_geometry=profile_report(p), **info))
     return writer.finish(solids), metadata
 
 
-def write(path, parts, indices=None, *, explicit_topology=False):
-    content, metadata = document(parts,indices,explicit_topology=explicit_topology)
+def write(path, parts, indices=None, *, explicit_topology=False, name_prefix=''):
+    content, metadata = document(parts,indices,explicit_topology=explicit_topology,name_prefix=name_prefix)
     write_text(path, content, encoding='ascii')
     return metadata
 
 
-def write_files(design, folder, *, max_step_bytes=None):
+def write_files(design, folder, *, max_step_bytes=None, phase_marks='none'):
     from geometry_quality import representation, summary
-    design = representation(design, 'export')
+    from phase_markers import with_recesses
+    design = representation(with_recesses(design, phase_marks), 'export')
     folder = Path(folder)
     components = folder/'step-parts'
     components.mkdir()
@@ -335,12 +340,13 @@ def write_files(design, folder, *, max_step_bytes=None):
             assembly.unlink()
             include_assembly = False
     (folder/'step-info.json').write_text(json.dumps(dict(units='mm', coordinates='nominal assembly',
+        **({'phase_marks': phase_marks} if phase_marks != 'none' else {}),
         **({'assembly_step':assembly.name if include_assembly else None} if max_step_bytes is not None else {}),
         scope=getattr(design,'export_scope',None), quality=summary(design), components=metadata, limitations='Sampled tooth contours and freeform surfaces remain planar. Cylinders replace only intact circle constructions with invariant axes/radii. Reported radial differences compare circular walls against the actual shared sampled wall triangles, including twist interpolation. Volume differences are theoretical CAD minus sampled geometry, not a CAD reader measurement. These values do not bound tooth-profile or freeform error.'),indent=2)+'\n',encoding='utf-8')
     return metadata
 
 
-def export(design, target):
+def export(design, target, *, phase_marks='none'):
     with directory(target) as staging:
-        metadata = write_files(design, staging)
+        metadata = write_files(design, staging, phase_marks=phase_marks)
     return Path(target), metadata

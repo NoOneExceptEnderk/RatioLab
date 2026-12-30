@@ -4,12 +4,14 @@
 from copy import deepcopy
 from dataclasses import replace
 from io import BytesIO
+from math import dist, hypot
 import unittest
 
 import cairo
 from geometry import Part,generate,circle
 from solid_geometry import signature
 from tooth_tip_preview import prepare_component
+from tooth_view import prepare_view
 from view_navigation import rotate
 import test_tooth_tip_preview_gui as fixtures
 from test_interference_gui import pump,wait_until
@@ -27,6 +29,36 @@ class ToothViewGuiTests(unittest.TestCase):
 
     def vector(self,a,b):
         for x,y in zip(a,b):self.assertAlmostEqual(x,y,places=7)
+
+    def test_hub_focus_uses_helical_tooth_band(self):
+        baseline = prepare_view(generate('helical', dict(helix=-30)), 0)
+        design = generate('helical', dict(helix=-30, construction_preset='double_hub'))
+        detail = prepare_component(design, 0)
+        self.vector(detail.target, baseline.target)
+        self.vector(detail.up, baseline.up)
+        self.vector(detail.band_mm, prepare_view(design, 0).band_mm)
+
+    def test_mixed_pair_focus_centers_on_actual_top_land(self):
+        for angle in (90, 137.5):
+            design = generate('planetary', dict(variant='mixed', stage_count=1,
+                                                kind1='parallel', angle1=angle))
+            for index, part in enumerate(design.parts[:2]):
+                with self.subTest(angle=angle, index=index):
+                    view = prepare_view(design, index)
+                    detail = prepare_component(design, index)
+                    self.vector(detail.target, view.target)
+                    self.vector(detail.up, view.up)
+                    xy = tuple(a-b for a,b in zip(view.target, part.center))
+                    radius = max(hypot(*q) for q in part.outer)
+                    self.assertAlmostEqual(hypot(*xy), radius)
+                    # The two ends of the same top land straddle its radial center.
+                    tips = [hypot(*q) > radius-1e-6 for q in part.outer]
+                    ends = [q for i,q in enumerate(part.outer) if tips[i] and
+                            not (tips[i-1] and tips[(i+1) % len(tips)])]
+                    left, right = sorted(ends, key=lambda q: dist(q, xy))[:2]
+                    self.assertAlmostEqual(dist(left, xy), dist(right, xy))
+                    self.assertLess(dist(left, xy), dist(left, right))
+                    self.vector(view.up[:2], tuple(a/radius for a in xy))
 
     def test_real_differential_parts_button_faces_each_actual_shaft_plane(self):
         a=self.launch()

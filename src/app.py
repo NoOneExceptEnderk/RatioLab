@@ -4,7 +4,7 @@
 """GTK 4 desktop companion with a local 3D preview and automatic geometry refresh."""
 from parallel_multistage import VARIANTS as PARALLEL_MULTISTAGE_VARIANTS
 import json
-from copy import deepcopy
+from copy import copy, deepcopy
 from pathlib import Path
 from datetime import datetime
 import threading
@@ -18,7 +18,7 @@ import gi
 gi.require_version('Gtk','4.0')
 from gi.repository import Gtk, GLib, Gdk, Gio
 app_paths.require_gtk_version(Gtk)
-from geometry import FAMILIES,SPECS,VARIANTS,INTEGER,get_specs,defaults,generate,is_double,DOUBLE_STYLES,HARMONIC_OUTPUTS
+from geometry import FAMILIES,SPECS,VARIANTS,INTEGER,get_specs,editor_defaults,generate,is_double,DOUBLE_STYLES,HARMONIC_OUTPUTS
 from connection import Client,connect_or_launch
 import fusion_connection
 from preview3d import Preview3D
@@ -58,7 +58,11 @@ def prepare_geometry(request,current):
     try:
         with control_scope(check):
             quality=getattr(request,'quality',None)
-            design=generate(request.family,deepcopy(request.values),**({'quality':quality} if quality else {}))
+            if getattr(request, 'stages', None):
+                import stage_chain
+                design = stage_chain.generate(request.stages, quality=quality)
+            else:
+                design=generate(request.family,deepcopy(request.values),**({'quality':quality} if quality else {}))
             check()
             scene=preview3d.build_scene(design,*request.view_flags,frame_explosion=True)
             check()
@@ -67,10 +71,30 @@ def prepare_geometry(request,current):
 
 class ReducerApp(ProjectActions, Gtk.Application):
     def __init__(self):
-        super().__init__(application_id=app_paths.APP_ID)
+        super().__init__(application_id=app_paths.APP_ID, flags=Gio.ApplicationFlags.HANDLES_OPEN)
         self.quality={};self.values={};self.design=None;self.family='parallel';self.busy=False;self.pending=0;self.building=False;self.variant_model_family=None;self.last_valid_family=None;self.connected=False;self.fusion_connected=False
+    def do_open(self, files, n_files, hint):
+        if not hasattr(self, 'win'):
+            self.do_activate()
+        if not self.project_alive:
+            return
+        self.win.present()
+        # A cold launch reaches do_open before GTK's first idle. Let the
+        # normal modal queue hold all paths behind any recovery prompts.
+        if self.recovery_idle and not (self.project_dialog or self.busy or self._protecting):
+            GLib.source_remove(self.recovery_idle)
+            self.offer_recovery()
+        for file in files:
+            path = file.get_path()
+            if path:
+                self.request_open(path)
+            else:
+                self.status_text('No local project file selected. The document is unchanged.')
+
     def do_activate(self):
         if hasattr(self,'win'):
+            # A late activation must not remap a workspace after teardown.
+            if not getattr(self,'project_alive',False):return
             # Launching RatioLab returns to the workspace. The optional model
             # catalog may still be open from an earlier activation.
             catalog=getattr(self,'model_catalog',None)
@@ -86,8 +110,12 @@ class ReducerApp(ProjectActions, Gtk.Application):
         self.tooth_tips = ToothTips(self)
         from empty_fields import Controller as EmptyFields
         self.empty_fields=EmptyFields(self)
+        from field_correction_ui import Controller as FieldCorrection
+        self.field_correction = FieldCorrection(self)
         from language_ui import Controller as Language
         self.language = Language(self)
+        from stage_ui import Controller as StageController
+        self.stage_ui = StageController(self)
         if hasattr(self, 'parameter_help'):
             self.parameter_help.refresh_language()
         self.canvas.zoom_speed = self.workspace_preferences['zoom_speed']
@@ -104,6 +132,7 @@ class ReducerApp(ProjectActions, Gtk.Application):
         if self.design:self.components.refreshed(self.design)
         if self.design:self.gear_measurement.refreshed(self.design)
         if self.design:self.backlash.refreshed(self.design)
+        self.workspace_plane.open()
         self.win.present()
         self.updates.start()
         GLib.timeout_add(500, self.check_graphics)
@@ -167,8 +196,19 @@ class ReducerApp(ProjectActions, Gtk.Application):
         self.status.set_tooltip_text(text)
     def read_values(self):
         self.error_field=None
-        result=dict(self.values.get(self.family,{}))
-        result.update(getattr(self,"option_values",{}))
+        options=getattr(self,'option_values',{})
+        mixed=self.family=='planetary' and options.get('variant')=='mixed'
+        result={} if mixed else dict(self.values.get(self.family,{}))
+        result.update(options)
+        if self.family=='spur':
+            # A fresh Spur form hides inactive catalog controls. Include their
+            # defaults for the same geometry comparison as a loaded project.
+            from catalog import options as bearing_options
+            result={**bearing_options(self.family,{}),**hw.options(self.family,{}),**result}
+        # Match normalized_parameters: a standard body is implicit. Otherwise
+        # opening a dialog replaces an unchanged design as if RPM had changed.
+        if not mixed and result.get('construction_preset')=='standard':
+            result.pop('construction_preset')
         from precise_numbers import attach
         for key,spin in self.inputs.items():
             try:attach(result,key,gui_workflow.numeric_value(spin))
@@ -201,7 +241,8 @@ class ReducerApp(ProjectActions, Gtk.Application):
         # Recovery/history retain the draft text separately from the speed
         # currently driving the model, including a complete unconfirmed number.
         if hasattr(self,'motion_rpm') and self.motion_rate_editing:
-            values['input_rpm']=self.motion_rpm
+            from precise_numbers import attach
+            attach(values, 'input_rpm', self.motion_rpm)
         return values
     def restore_raw_fields(self):
         committed=getattr(self,'motion_rpm',None)
@@ -233,7 +274,11 @@ class ReducerApp(ProjectActions, Gtk.Application):
         finally:self.explode_syncing=False
         self.change_view_options()
     def view_state(self):
-        return {k:self.canvas.exploded if k=='exploded' else w.get_active() for k,w in self.view_options.items()}
+        """Assembly display filters restored after isolation or inspection."""
+        return dict(support=self.view_options['support'].get_active(),
+                    housing=self.view_options['housing'].get_active(),
+                    exploded=self.canvas.exploded,
+                    section=self.view_options['section'].get_active())
     def restore_view_state(self,state):
         for key,value in state.items():
             if key=='exploded':self.set_explosion(value)
@@ -241,6 +286,14 @@ class ReducerApp(ProjectActions, Gtk.Application):
     def remember(self):
         if hasattr(self,'inputs'):self.collect_fields()
     def rebuild_options(self, changes):
+        if self.stage_ui.rows:
+            from stage_chain import drafts
+            try:
+                drafts([dict(family=self.family, parameters={**self.values[self.family], **changes}, angle=0)])
+            except ValueError as error:
+                self.make_fields()
+                self.status_text(str(error))
+                return
         self.remember()
         self.values[self.family].update(changes)
         if self.family=='wolfrom' and changes.get('double_style')=='separated' and self.values[self.family].get('gap')==0:
@@ -253,6 +306,7 @@ class ReducerApp(ProjectActions, Gtk.Application):
         if self.building:return
         self.remember();self.family=list(FAMILIES)[self.selector.get_selected()];self.make_fields()
     def make_fields(self):
+        if hasattr(self, 'field_correction'):self.field_correction.edited(None)
         if hasattr(self,'empty_fields'):self.empty_fields.discard()
         if hasattr(self,'tooth_tips'):self.tooth_tips.close()
         self.building=True
@@ -264,12 +318,23 @@ class ReducerApp(ProjectActions, Gtk.Application):
             body=self.sections[key][1];child=body.get_first_child()
             while child:
                 nxt=child.get_next_sibling();body.remove(child);child=nxt
-        self.advanced_expander=Gtk.Expander(label='Advanced tooth geometry')
-        self.advanced_expander.set_expanded(bool(advanced_open));self.advanced_fields=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10);self.advanced_expander.set_child(self.advanced_fields)
+        self.advanced_expander=gui_workflow.ParameterSection('Advanced tooth geometry', bool(advanced_open))
+        self.advanced_fields=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10)
+        self.advanced_expander.set_child(self.advanced_fields)
         field_target=self.sections['geometry'][1]
-        values=self.values.get(self.family,defaults(self.family));variants=VARIANTS.get(self.family,{})
+        values=self.values.get(self.family,editor_defaults(self.family));variants=VARIANTS.get(self.family,{})
         self.variant_box.set_visible(False)  # Canonical models remain; edits live in the illustrated catalog.
         variant=values.get('variant',next(iter(variants),None))
+        previous=getattr(self,'mixed_editor',None)
+        if previous:previous.handle.close()
+        self.mixed_editor=None
+        self.construction_selector=None
+        mixed=self.family=='planetary' and variant=='mixed'
+        if self.sync_search_available() and self.combination_search.window:
+            self.combination_search.window.close()
+        if self.family=='planetary' and mixed!=('stage_count' in values):
+            from mixed_ui import switch_schema
+            values=switch_schema(self,values,variant)
         self.stage_box.set_visible(self.family=='parallel')
         self.stage_notice.set_visible(self.family=='parallel')
         if self.family=='parallel':
@@ -298,6 +363,7 @@ class ReducerApp(ProjectActions, Gtk.Application):
         import model_catalog_ui
         model_catalog_ui.sync_header(self,values)
         self.inputs={};self.input_labels={};self.input_pages={};self.field_values=values;self.option_values={k:values[k] for k in ('bearing_mode','bearing','fit','hardware_mode','hardware_screw','hardware_shim','hardware_retaining','hardware_keys','hardware_bolts','hardware_shims','double_style','harmonic_output','io_scheme','io_scheme2','eccentric_design','output_interface','carrier_style','ratio_mode','spiral_hand','configuration') if k in values}
+        self.bearing_selector = None
         def choice(key,label,choices,default,target=None):
             target=target or field_target
             target.append(Gtk.Label(label=label,xalign=0,css_classes=['field-label']))
@@ -307,7 +373,17 @@ class ReducerApp(ProjectActions, Gtk.Application):
             def change(widget,*args):
                 if self.building:return
                 current=self.collect_fields()
-                current[key]=keys[widget.get_selected()]
+                selected=keys[widget.get_selected()]
+                if mixed:
+                    changes={key:selected}
+                    if key.startswith('kind'):
+                        body='body'+key[-1]
+                        dormant='_inactive_'+body
+                        changes[dormant]=current[body]
+                        changes[body]=current.get(dormant,'standard')
+                    self.rebuild_options(changes)
+                    return
+                current[key]=selected
                 if key=='double_style' and self.family=='face':
                     if current[key]=='joined' and current.get('gap',0)>0:self.face_groove_draft=current['gap']
                     if current[key]=='separated' and current.get('gap',0)<=0:current['gap']=getattr(self,'face_groove_draft',4.)
@@ -321,6 +397,21 @@ class ReducerApp(ProjectActions, Gtk.Application):
                 self.rebuild_options(changes)
             dropdown.connect('notify::selected',change);target.append(dropdown)
             return dropdown
+        if mixed:
+            from mixed_ui import StageEditor
+            specs=get_specs(self.family,variant)
+            self.mixed_editor=StageEditor(self,values,choice,previous.selected if previous else 3)
+            self.finish_fields(values,self.mixed_editor.active_specs(specs))
+            return
+        from construction_presets import choices
+        presets=choices(self.family,variant,values) if self.family in ('differential','cycloidal') else choices(self.family,variant)
+        if presets:
+            if values.get('construction_preset','standard') not in presets:
+                values['construction_preset']='standard'
+            self.construction_selector=choice('construction_preset','Construction preset',presets,
+                                              'standard',self.sections['housing'][1])
+        else:
+            values.pop('construction_preset',None)
         multistage = self.family == 'parallel' and variant in PARALLEL_MULTISTAGE_VARIANTS
         self.differential_selectors={}
         if self.family=='differential':
@@ -396,7 +487,7 @@ class ReducerApp(ProjectActions, Gtk.Application):
             preset.connect('clicked',apply_printed_preset);self.eccentric_design_box.append(preset)
             self.printed_preset_button=preset
         if double and self.family!='double':
-            style_control=choice('double_style','Double helix construction',DOUBLE_STYLES,'joined' if values.get('gap',0 if self.family=='face' else 1)==0 else 'separated')
+            style_control=choice('double_style','Double helix construction',DOUBLE_STYLES,model_catalog_ui.double_style(self.family, values))
             if self.family=='face':self.face_style_selector=style_control
         io_controls.build(self,values,variant,choice)
         from shaft_connections import PORT_LABELS, PROFILES, ports, profile_key, targets
@@ -411,9 +502,14 @@ class ReducerApp(ProjectActions, Gtk.Application):
             self.shaft_connection_fields[port] = group
             key = profile_key(port)
             dropdown = choice(key, PORT_LABELS[port], PROFILES, 'standard', group)
-            if port not in available and self.option_values[key] == 'standard':
+            if self.stage_ui.rows:
+                dropdown.set_sensitive(False)
+                dropdown.set_tooltip_text('Stage chains require circular shaft connections.')
+            elif port not in available and self.option_values[key] == 'standard':
                 dropdown.set_sensitive(False)
                 group.append(gui_workflow.text('This member has no supported shaft bore for a shaped connection.'))
+            if key not in values:
+                self.option_values.pop(key, None)
         self.sections['bearings'][0].set_visible(True)
         field_target=self.sections['bearings'][1]
         if self.family == 'cycloidal':
@@ -425,6 +521,10 @@ class ReducerApp(ProjectActions, Gtk.Application):
         self.bushing_selectors = {}
         for key, label, choices in bushing_fields(self.family):
             dropdown = choice(key, label, choices, 'none')
+            # A missing optional field and an explicit choice of 'none' have
+            # the same display. Preserve the authored form across stage binds.
+            if key not in values:
+                self.option_values.pop(key, None)
             self.bushing_selectors[key] = dropdown
             unavailable_reason = bushing_unavailable(key, dict(values, **self.option_values))
             if unavailable_reason:
@@ -433,7 +533,7 @@ class ReducerApp(ProjectActions, Gtk.Application):
         if self.family in SUPPORTED and not printed and not multistage:
             modes=dict(MODES)
             if self.family in ('parallel','internal'):modes.pop('gear')
-            choice('bearing_mode','Standard fit',modes,'manual')
+            self.bearing_selector = choice('bearing_mode','Standard fit',modes,'manual')
             if self.family in ('parallel','internal'):
                 from pair_assembly import GEAR_REASON
                 disabled=Gtk.Button(label='Bearing in bore · unavailable');disabled.set_sensitive(False);field_target.append(disabled)
@@ -501,12 +601,23 @@ class ReducerApp(ProjectActions, Gtk.Application):
         if self.option_values.get('bearing_mode','manual')!='manual':
             specs+=[('shoulder','Minimum axial margin [mm]',1,.5,5,.5)]
             if self.option_values.get('fit')=='custom':specs+=[('seat_allowance','Seat diameter allowance [mm]',0,-.08,.8,.01),('shaft_allowance','Shaft diameter allowance [mm]',0,-.8,.08,.01)]
+        self.finish_fields(values,specs)
+
+    def finish_fields(self,values,specs):
         motion_controls.configure(self,values,specs)
         gui_workflow.geometry_groups(self, specs)
         gui_workflow.update_family(self)
+        if self.mixed_editor:
+            self.mixed_editor.finish()
+            if not hasattr(self,'_support_before_mixed'):
+                self._support_before_mixed=self.view_options['support'].get_active()
+                self.view_options['support'].set_active(True)
+        elif hasattr(self,'_support_before_mixed'):
+            self.view_options['support'].set_active(self._support_before_mixed)
+            del self._support_before_mixed
         self.restore_raw_fields()
+        self.stage_ui.editor_ready()
         self.building=False
-        if self.family!=self.last_valid_family:self.canvas.view('iso')
         if self.family == 'differential' and not getattr(self, '_differential_supports_shown', False):
             self._differential_supports_shown = True
             self.view_options['support'].set_active(True)
@@ -517,7 +628,7 @@ class ReducerApp(ProjectActions, Gtk.Application):
         if generated and hasattr(self,'components'):self.components.refreshed(self.design)
         if generated and hasattr(self,'gear_measurement'):self.gear_measurement.refreshed(self.design)
         if generated and hasattr(self,'backlash'):self.backlash.refreshed(self.design)
-    def changed(self,*args):
+    def changed(self,*args,complete_group=False):
         if self.building or getattr(self,'_settling_motion_inputs',False) or args and getattr(args[0], '_numeric_setting', False):
             return
         if hasattr(self,'empty_fields'):self.empty_fields.changed()
@@ -528,18 +639,19 @@ class ReducerApp(ProjectActions, Gtk.Application):
             widget.set_position(position)
             return
         key=next((key for key,w in self.inputs.items() if args and w is args[0]),'input_rpm')
+        self.field_correction.edited(key if args and (key in self.inputs or args[0] is self.motion_speed_text) else None)
         if hasattr(self,'tooth_tips'):self.tooth_tips.edited(key)
         if key in SPEED_KEYS and self.design is not None:
             try:
                 values=self.read_values()
                 if same_geometry(self.design,self.family,values):
-                    self.project_changed((self.family,key))
+                    self.project_changed((self.family,key),complete_group=complete_group)
                     self.refresh()
                     return
             except ValueError:
                 pass
         self.invalidate_geometry_request()
-        self.project_changed((self.family,key))
+        self.project_changed((self.family,key),complete_group=complete_group)
         self.send_btn.set_sensitive(False)
         self.fusion_send_btn.set_sensitive(False)
         self.export_menu.set_sensitive(False)
@@ -573,7 +685,9 @@ class ReducerApp(ProjectActions, Gtk.Application):
                 self.pending=0;self.refresh();return False
             request=Request(self.family,deepcopy(values),
                 (self.canvas.show_support,self.canvas.show_housing),
-                self.document.token[0],reconcile_token,deepcopy(self.quality))
+                self.document.token[0],reconcile_token,deepcopy(self.quality),
+                self.stage_ui.candidate(values) if self.stage_ui.rows else None,
+                activation=self.tabs.stamp())
             self._geometry_waiting=True
             self.geometry_worker.submit(request)
             return True
@@ -583,12 +697,14 @@ class ReducerApp(ProjectActions, Gtk.Application):
     def geometry_completed(self,request,result,error):
         # Only the main thread reads widgets, reconciles history or touches GL.
         if not getattr(self,'project_alive',False):return
+        if request.activation is not None and request.activation != self.tabs.stamp():return
         self._geometry_waiting=False
         if not self.win.get_mapped():return
         if request.document_identity!=self.document.token[0] or request.family!=self.family:return
         try:
             values=self.read_values()
             if values!=request.values or (request.quality or {})!=self.quality:return
+            if request.stages != (self.stage_ui.candidate(values) if self.stage_ui.rows else None):return
             if request.view_flags!=(self.canvas.show_support,self.canvas.show_housing):return
             self.stop_geometry_timer()
             if error is not None:self.refresh_failed(error)
@@ -622,6 +738,8 @@ class ReducerApp(ProjectActions, Gtk.Application):
         """Record live speed revisions immediately; checkpoint after the burst."""
         if self.building:return
         if hasattr(self,'document') and self.project_alive and not self.project_restoring:
+            if self.stage_ui.rows and group is not None:
+                group = (self.stage_ui.active, group)
             snapshot=self.project_snapshot()
             for name in ('interference','combination_search','components','gear_measurement','backlash'):
                 controller=getattr(self,name,None)
@@ -630,6 +748,13 @@ class ReducerApp(ProjectActions, Gtk.Application):
             # the saved RPM. A revision from another action ends this grouping.
             transaction=(group,self.document.token)
             continued=now is not None and getattr(self,'_motion_rate_transaction',None)==transaction
+            if self.stage_ui.rows and now is None:
+                # Enter settles the draft already recorded on typing, even
+                # after a pause or recovery where the edit group has expired.
+                prior = self.document.current
+                continued = (prior.get('pending_stage') == self.stage_ui.active
+                             and 'input_rpm' in prior['raw'].get(self.family, {})
+                             and 'input_rpm' not in prior.get('automatic', {}).get(self.family, ()))
             changed=(self.document.reconcile(snapshot) if continued else
                      self.document.record(snapshot,group,now=now))
             if changed:
@@ -637,7 +762,7 @@ class ReducerApp(ProjectActions, Gtk.Application):
                 self.undo_reset.set_visible(False)
                 self.undo_button.set_sensitive(self.document.index>0 and not self.busy)
                 self.redo_button.set_sensitive(False)
-                self.win.set_title(f'{"• " if self.document.dirty else ""}{self.document.path.name if self.document.path else "Untitled"} — RatioLab')
+                self.update_project_caption(title_only=True)
                 if getattr(self,'motion_document_pending',0):GLib.source_remove(self.motion_document_pending)
                 self.motion_document_pending=GLib.timeout_add(250,self.flush_motion_document)
         self.refresh()
@@ -654,6 +779,9 @@ class ReducerApp(ProjectActions, Gtk.Application):
         reconcile_token=self.project_reconcile_token()
         try:
             values=self.read_values()
+            if self.stage_ui.rows:
+                design, reuse = self.stage_ui.generate(values)
+                return self.apply_design(design, values, reconcile_token, reuse_scene=reuse)
             if self.family=='cycloidal' and getattr(self,'eccentric_preset_refresh',None):self.eccentric_preset_refresh(values)
             rate_only=same_geometry(self.design,self.family,values)
             from geometry_quality import with_quality, settings
@@ -664,8 +792,19 @@ class ReducerApp(ProjectActions, Gtk.Application):
         except Exception as error:return self.refresh_failed(error)
 
     def apply_design(self,design,values,reconcile_token,*,reuse_scene=False,prepared_scene=None):
-        self.canvas.set_design(design,reuse_scene=reuse_scene,prepared_scene=prepared_scene)
+        if design.stages:
+            sheets = self.stage_ui.mapped_sheets(design)
+        # A restore or programmatic edit can arrive before the first entrance
+        # finishes, without generating a pointer or keyboard event.
+        self.workspace_plane.finish()
+        self.field_correction.edited(None)
+        self.canvas.set_design(design,reuse_scene=reuse_scene,prepared_scene=prepared_scene,
+                               placement=self.stage_ui.placing, reset_phase=self.stage_ui.permuting)
+        if design.stages:
+            self.component_sheets = sheets
+            self.stage_ui.accepted(design, reuse_scene)
         self.design = design
+        normalized = design.analysis['stage_parameters'][self.stage_ui.active]['values'] if design.stages else design.values
         if hasattr(self,'tooth_tips'):self.tooth_tips.refreshed()
         # Returning an invalid draft to the accepted values can reuse the same
         # Design instance. Canvas identity alone therefore cannot distinguish a
@@ -676,9 +815,14 @@ class ReducerApp(ProjectActions, Gtk.Application):
             self.canvas.emit('motion-state')
         if getattr(self,'hardware_warning_labels',None):
             from pair_assembly import hardware_warnings
-            warnings=hardware_warnings(self.family,design.values)
+            warnings=hardware_warnings(self.family,normalized)
             for key,note in self.hardware_warning_labels.items():note.set_text(warnings.get(key,''));note.set_visible(key in warnings)
-        self.values[self.family] = values
+        if self.mixed_editor:
+            # The engine only receives the visible schema. Keep the other
+            # stage drafts and decimal expressions in the document.
+            self.collect_fields()
+        else:
+            self.values[self.family] = values
         linked = set()
         mode = values.get('bearing_mode', 'manual')
         if mode != 'manual':
@@ -691,14 +835,14 @@ class ReducerApp(ProjectActions, Gtk.Application):
             elif self.family == 'cycloidal':
                 linked = {'bore'} if mode == 'gear' else {'input_shaft', 'output_shaft'}
         printed = (self.family == 'cycloidal'
-                   and design.values.get('eccentric_design') == 'fdm_bolted')
+                   and normalized.get('eccentric_design') == 'fdm_bolted')
         if printed:
             linked.add('bore')
         if self.family=='differential' and design.values['ratio_mode']!='custom':linked.add('output_teeth')
         self.building = True
         for key, spin in self.inputs.items():
-            if key in design.values and (mode != 'manual' or key in linked):
-                gui_workflow.set_numeric_value(spin,design.values[key])
+            if key in normalized and (mode != 'manual' or key in linked):
+                gui_workflow.set_numeric_value(spin,normalized[key])
             spin.set_sensitive(key not in linked)
             if key in linked:
                 spin.add_css_class('derived')
@@ -706,7 +850,7 @@ class ReducerApp(ProjectActions, Gtk.Application):
                     from differential_wrist import ratio_labels
                     source=ratio_labels(design.values)[design.values['ratio_mode']]+'; choose Custom tooth counts to edit'
                     spin.set_tooltip_text('Linked to '+source+'. Use Change source below.')
-                else:source = 'printed shaft bearing seat' if printed and key=='bore' else 'NSK '+str(design.values.get('bearing', ''))+' and selected fit'
+                else:source = 'printed shaft bearing seat' if printed and key=='bore' else 'NSK '+str(normalized.get('bearing', ''))+' and selected fit'
                 if not (self.family=='differential' and key=='output_teeth'):spin.set_tooltip_text('Linked to '+source+'. Change its source in Assembly.')
                 if key in self.linked_notes:
                     box, note = self.linked_notes[key];note.set_text('Linked to '+source);box.set_visible(True)
@@ -715,29 +859,36 @@ class ReducerApp(ProjectActions, Gtk.Application):
                 spin.set_tooltip_text(self.input_labels[key])
                 if key in self.linked_notes:self.linked_notes[key][0].set_visible(False)
         self.building = False
+        if self.family == 'wolfrom':
+            from wolfrom import dimensions
+            q = dimensions(normalized) if design.stages else design.analysis['wolfrom']
         for key, label in self.geometry_derived.items():
             if self.family == 'wolfrom':
-                q = design.analysis['wolfrom']
                 if key == 'planets':
                     label.set_text(str(q['fixed_ring_teeth']))
                 else:
                     label.set_text(gui_workflow.roundtrip_text(q['module2_mm'], digits=12))
                     label.set_tooltip_text(f"m2 = m1 × (S + P1) / (Ro − P2) = {q['module2_mm']!r} mm. Derived from the accepted design; only the first layer module is editable.")
                 continue
-            value = (design.values['sun'] + 2*design.values['planet']
-                     if key=='planets' else design.values['pins']-1)
+            value = (normalized['sun'] + 2*normalized['planet']
+                     if key=='planets' else normalized['pins']-1)
             label.set_text(str(int(value)))
-        io_controls.update(self, design)
+        if getattr(self,'mixed_editor',None):self.mixed_editor.update(design)
+        else:io_controls.update(self, design)
         # A rate-only edit shares the validated construction. Recomputing the
         # full BOM on every pointer event scans all tooth contours needlessly.
         if not reuse_scene:
             purchases = sum(row['quantity'] for row in bom.build(design)['rows']
                             if row['category'] == 'PURCHASE')
-            self.bom_summary.set_text(
-                f'{len(design.parts)} components'
-                + (f' · {purchases} to purchase' if purchases else '')
-            )
-            self.bom_summary.set_tooltip_text(f'BOM: {purchases} components to purchase')
+            count = len(design.parts)
+            if purchases:
+                summary = (f'1 component · {purchases} to purchase' if count == 1 else
+                           f'{count} components · {purchases} to purchase')
+            else:
+                summary = '1 component' if count == 1 else f'{count} components'
+            self.bom_summary.set_text(summary)
+            self.bom_summary.set_tooltip_text('BOM: 1 component to purchase' if purchases == 1 else
+                                              f'BOM: {purchases} components to purchase')
         self.metric_cards.set_sensitive(True)
         self.update_metrics(design)
         self.metrics.set_text('\n'.join(design.metrics))
@@ -749,6 +900,14 @@ class ReducerApp(ProjectActions, Gtk.Application):
         for feedback in self.field_feedback.values():feedback.set_visible(False)
         self.error_reveal.set_visible(False)
         operating_valid=not getattr(self,'motion_input_invalid',False)
+        if operating_valid and self.motion_rate_editing:
+            # A paused draft can still display the committed rate. Never send
+            # that model to CAD on behalf of an incomplete input.
+            low, high = self.motion_rate_limits
+            try:
+                operating_valid = low <= gui_workflow.numeric_value(self.motion_speed_text) <= high
+            except ValueError:
+                operating_valid = False
         self.error_fields=() if operating_valid else ('input_rpm',)
         self.error_field=None if operating_valid else 'input_rpm'
         self.export_menu.set_sensitive(not self.busy and operating_valid)
@@ -765,10 +924,14 @@ class ReducerApp(ProjectActions, Gtk.Application):
         self.components.refreshed(design)
         self.gear_measurement.refreshed(design)
         self.backlash.refreshed(design)
+        if hasattr(self, 'tabs') and not self.project_restoring:
+            self.remember_valid_design()
         return operating_valid
 
     def refresh_failed(self,error):
         from parameter_errors import compact
+        self.workspace_plane.finish()
+        if getattr(self,'mixed_editor',None):self.mixed_editor.update(None)
         message=compact(error)
         if hasattr(self,'tooth_tips'):self.tooth_tips.invalid()
         self.building = False
@@ -777,6 +940,10 @@ class ReducerApp(ProjectActions, Gtk.Application):
         # export actions and the canvas motion-valid flag stay blocked.
         if self.family != 'wolfrom' or self.design is None or self.design.family != 'wolfrom':
             self.design = None
+        if self.stage_ui.rows and not self.project_restoring and hasattr(self, 'document'):
+            snapshot = self.project_snapshot()
+            if snapshot['stages'] == self.document.current.get('stages') and self.document.reconcile(snapshot):
+                self.update_document()
         self.components.invalidate('Invalid configuration · selection cleared')
         self.gear_measurement.invalidate('Invalid configuration · measurement cleared')
         self.backlash.invalidate('Invalid configuration · proposal cleared')
@@ -792,7 +959,14 @@ class ReducerApp(ProjectActions, Gtk.Application):
         if not retained:
             self.warning_bar.set_visible(False)
         self.empty.set_visible(False)
-        gui_workflow.show_parameter_error(self, error)
+        # The viewport identifies the failing stage. In its ordinary editor
+        # retain the original field diagnostic and its correction targets.
+        local_error = error
+        if (self.stage_ui.rows and error.__cause__ is not None
+                and str(error).startswith(f'Stage {self.stage_ui.active+1}: ')):
+            local_error = error.__cause__
+        gui_workflow.show_parameter_error(self, local_error)
+        self.field_correction.offer(local_error)
         guidance = ('! Export blocked · preview and results show the last valid configuration.'
                     if retained else '! Export blocked · correct the configuration.')
         self.geometry_error_label.set_text(message)
@@ -814,8 +988,16 @@ class ReducerApp(ProjectActions, Gtk.Application):
 
     def reset_defaults(self,*args):
         if self.busy:return
+        if self.stage_ui.rows:
+            ui = self.stage_ui
+            try:
+                ui.apply('replace', ui.active, repair=True, index=ui.active,
+                         stage=dict(ui.rows[ui.active], parameters=editor_defaults(self.family)))
+            except ValueError as error:
+                self.status_text(str(error))
+            return
         self.project_changed();self.document.barrier()
-        self.values[self.family]=defaults(self.family);self.raw_edits[self.family]={}
+        self.values[self.family]=editor_defaults(self.family);self.raw_edits[self.family]={}
         self.make_fields();self.undo_reset.set_visible(True)
         self.status_text('Default parameters restored. Use Undo to restore your edits.')
     def undo_defaults(self,*args):
@@ -836,12 +1018,12 @@ class ReducerApp(ProjectActions, Gtk.Application):
             self.components.export_with_preview(work)
         except Exception as e:
             self.status_text(str(e));self.export_feedback.failed(str(e))
-    def export_step(self,*args):
+    def export_step(self,*args,phase_marks='none'):
         if not self.export_ready():return
         design=self.design
         target=Path(self.output_dir).absolute()/f'{self.family}-{datetime.now():%Y%m%d-%H%M%S-%f}.step-export'
         def work():
-            folder,metadata=cad_export.export(design,target)
+            folder,metadata=cad_export.export(design,target,phase_marks=phase_marks)
             return ExportResult('STEP',(folder,),f'STEP in millimetres: assembly and {len(metadata)} components saved in {folder}')
         self.background(work,export_job=True)
     def export_profiles(self,*args):
@@ -869,9 +1051,11 @@ class ReducerApp(ProjectActions, Gtk.Application):
         from bom_ui import show
         return show(self,self.design)
     def show_calculations(self,*args):
-        if not self.refresh():return
-        from engineering import report_text
-        return gui_workflow.show_report(self,'Nominal calculation report',report_text(self.design))
+        from calculation_reader import show
+        return show(self)
+    def show_model_notes(self,*args):
+        from calculation_reader import show
+        return show(self, notes=True)
     def export_bom(self,*args):
         if not self.export_ready():return
         design=self.design
@@ -912,13 +1096,17 @@ class ReducerApp(ProjectActions, Gtk.Application):
                 else:self.export_feedback.completed(result)
             self.busy=False;self.spinner.stop();self.update_playback_bar()
             self.components.update()
+            self.gear_measurement.background_finished()
             for button in self.file_buttons: button.set_sensitive(True)
             self.fusion_install_btn.set_sensitive(True);self.fusion_connect_btn.set_sensitive(True);self.fusion_send_btn.set_sensitive(self.design is not None)
-            self.connect_btn.set_sensitive(True); self.selector.set_sensitive(True); self.fields.set_sensitive(True);self.variant_box.set_sensitive(True);self.io_frame.set_sensitive(True);self.live_label.set_text('● Live update'); self.send_btn.set_sensitive(self.design is not None); self.export_menu.set_sensitive(self.design is not None); self.status_text(message); self.update_document(); return False
+            self.connect_btn.set_sensitive(True); self.selector.set_sensitive(True); self.fields.set_sensitive(True);self.variant_box.set_sensitive(True);self.io_frame.set_sensitive(True);self.live_label.set_text('● Live update'); self.send_btn.set_sensitive(self.design is not None); self.export_menu.set_sensitive(self.design is not None); self.status_text(message); self.update_document()
+            self.drain_opens()
+            return False
         threading.Thread(target=run,daemon=True).start()
     def send(self,*args):
         if self.busy or not self.refresh():return
         design=self.design
+        config = self.config() if design.stages else None
         visible_roles={'gear'}
         if self.canvas.show_support:visible_roles.add('support')
         if self.canvas.show_housing:visible_roles.add('housing')
@@ -927,7 +1115,7 @@ class ReducerApp(ProjectActions, Gtk.Application):
             self.connect_cad()
             self.output_dir.mkdir(parents=True,exist_ok=True)
             stem=f'{design.family}-{design.token}'
-            (self.output_dir/(stem+'.config.json')).write_text(json.dumps({'format':'solidcraft-riduttori/1','family':design.family,'parameters':design.values},indent=2),encoding='utf-8')
+            (self.output_dir/(stem+'.config.json')).write_text(json.dumps(config or {'format':'solidcraft-riduttori/1','family':design.family,'parameters':design.values},indent=2),encoding='utf-8')
             assets=self.output_dir/(stem+'.assets');design.prepare_assets(assets)
             (self.output_dir/(stem+'.script.json')).write_text(json.dumps({'commands':design.commands(assets)},indent=2),encoding='utf-8')
             bom.export(design,self.output_dir/stem)
@@ -938,9 +1126,48 @@ class ReducerApp(ProjectActions, Gtk.Application):
                 except Exception as error:return f'Model created. BOM TXT/CSV/JSON saved in {self.output_dir}. Native CSV export failed: {error}. Do not send the model again.'
                 return f'Model created in SolidCraft. BOM TXT, CSV, JSON and native CSV saved in {self.output_dir}. Save the document from CAD.'
         self.background(work)
+    def send_parametric(self):
+        if self.busy or not self.refresh():
+            return
+        design = self.design
+
+        def work():
+            from solidcraft_link import insert
+            self.connect_cad()
+            with Client() as client:
+                result = insert(client, design)
+            if result['mode'] == 'native_za':
+                return 'Native ZA pair created. Edit its SolidCraft dimensions and regenerate the pair from the RatioLab CAD menu.'
+            if result['mode'] == 'linked':
+                if result['sampling_adjusted']:
+                    return 'Linked model created with adjusted axial sampling for SolidCraft. Edit its dimensions in CAD and regenerate it in RatioLab.'
+                return 'Linked model created. Edit its dimensions in SolidCraft, then regenerate it from the RatioLab CAD menu.'
+            return 'Parametric model created. Edit its dimensions in SolidCraft under Change Parameters.'
+
+        self.background(work)
+
+    def regenerate_parametric(self):
+        if self.busy:
+            return
+
+        def work():
+            from solidcraft_link import regenerate
+            with Client() as client:
+                updated = regenerate(client)
+            if updated:
+                if updated.get('native_za'):
+                    return 'Native ZA pair regenerated from the SolidCraft parameters.'
+                if updated['sampling_adjusted']:
+                    return 'Linked model regenerated with adjusted axial sampling for SolidCraft.'
+                return 'Linked model regenerated from the SolidCraft parameters.'
+            return 'The SolidCraft parameters have not changed.'
+
+        self.background(work)
+
     def send_fusion(self,*args):
         if self.busy or not self.refresh():return
-        design=self.design
+        design=copy(self.design)
+        design.component_sheets=deepcopy(getattr(self,'component_sheets',{}))
         output_dir=self.output_dir
         visible_roles={'gear'}
         if self.canvas.show_support:visible_roles.add('support')

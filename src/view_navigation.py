@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 NoOneExceptEnderk
 # SPDX-License-Identifier: GPL-3.0-only
 """View-only orthographic navigation, independent of mechanism geometry."""
-from math import acos, atan2, cos, sin, sqrt, pi, log, exp
+from math import acos, atan2, cos, sin, sqrt, pi, log, exp, ceil, floor, hypot, log2
 
 
 def camera_frame(start, end, fraction):
@@ -30,6 +30,36 @@ def rotate(p, yaw, tilt, roll=0.):
     if not roll:return q
     c,s=cos(roll),sin(roll)
     return c*q[0]-s*q[1],s*q[0]+c*q[1],q[2]
+
+
+def grid_lines(width, height, origin, u, v):
+    """Clip the projected XY lattice in screen space, even with an offscreen origin.
+
+    The normal to each family gives the signed distances of the four corners.
+    Skip subpixel subdivisions by powers of two without moving the world origin.
+    """
+    for (dx, dy), step in ((u, v), (v, u)):
+        length = hypot(dx, dy)
+        if length < 1e-6:
+            continue
+        nx, ny = -dy/length, dx/length
+        spacing = abs(nx*step[0] + ny*step[1])
+        if spacing < 1e-5:
+            continue
+        spacing *= 2 ** max(0, ceil(log2(9/spacing)))
+        offset = nx*origin[0] + ny*origin[1]
+        corners = (0, nx*width, ny*height, nx*width+ny*height)
+        for i in range(ceil((min(corners)-offset)/spacing), floor((max(corners)-offset)/spacing)+1):
+            d = offset + i*spacing
+            # Intersect n·p = d with each pair of opposite edges.
+            if abs(ny) < 1e-10:
+                yield i % 5 == 0, d/nx, 0, d/nx, height
+            elif abs(nx) < 1e-10:
+                yield i % 5 == 0, 0, d/ny, width, d/ny
+            else:
+                left, right = sorted((d/nx, (d-ny*height)/nx))
+                x, xx = max(0, left), min(width, right)
+                yield i % 5 == 0, x, (d-nx*x)/ny, xx, (d-nx*xx)/ny
 
 
 def orientation(direction):

@@ -16,6 +16,8 @@ FAMILIES = {'spur': 'Spur gear', 'helical': 'Helical gear', 'double': 'Double he
 COMMON = [('module', 'Normal module [mm]', 2.0, 0.1, 10, 0.1), ('width', 'Face width [mm]', 10, 1, 100, 1), ('bore', 'Bore diameter [mm]', 6, 0, 100, 0.5), ('pressure', 'Pressure angle [°]', 20, 14.5, 30, 0.5), ('backlash', 'Tangential backlash [mm]', 0.15, 0, 1, 0.01)]
 SPECS = {'spur': COMMON + [('teeth', 'Tooth count', 24, 8, 160, 1)], 'helical': COMMON + [('teeth', 'Tooth count', 24, 8, 160, 1), ('helix', 'Helix angle [°] (sign = handedness)', 20, -45, 45, 1)], 'double': COMMON + [('teeth', 'Tooth count', 24, 8, 160, 1), ('helix', 'Helix angle [°]', 25, -45, 45, 1), ('gap', 'Central groove [mm]', 1, 0, 10, 0.1)], 'planetary': COMMON + [('sun', 'Sun teeth', 18, 8, 80, 1), ('planet', 'Planet teeth', 18, 8, 60, 1), ('planets', 'Planet count', 3, 2, 6, 1), ('rim', 'Ring thickness [mm]', 5, 1, 30, 0.5)], 'cycloidal': [('pins', 'Ring roller count', 16, 6, 60, 1), ('radius', 'Roller pitch radius [mm]', 40, 10, 150, 1), ('pin_radius', 'Roller radius [mm]', 3, 1, 10, 0.1), ('eccentric', 'Eccentricity [mm]', 1.2, 0.1, 5, 0.1), ('width', 'Disc thickness [mm]', 8, 1, 40, 1), ('bore', 'Eccentric seat diameter [mm]', 12, 2, 60, 1), ('output_count', 'Output pin count', 6, 3, 10, 1), ('output_radius', 'Output pin pitch radius [mm]', 22, 5, 100, 1), ('output_pin', 'Output pin radius [mm]', 2, 1, 10, 0.1), ('clearance', 'Radial clearance [mm]', 0.1, 0, 0.8, 0.01)], 'harmonic': COMMON + [('teeth', 'Flexspline teeth', 60, 30, 160, 2), ('wall', 'Flexible wall thickness [mm]', 1, 0.3, 4, 0.1), ('rim', 'Ring thickness [mm]', 5, 1, 30, 0.5)], 'worm': COMMON + [('teeth', 'Wheel teeth', 30, 12, 100, 1), ('starts', 'Worm starts', 1, 1, 4, 1), ('diameter', 'Worm pitch diameter [mm]', 20, 8, 80, 1), ('length', 'Worm length [mm]', 24, 5, 80, 1)]}
 VARIANTS = {'double': {'joined': 'Joined helices · no groove', 'separated': 'Separate helices · with groove'}, 'worm': {'za': 'Cylindrical ZA · straight axial flanks', 'zi': 'Cylindrical ZI · transverse involute'}, 'harmonic': {'cup': 'Cup', 'flat_cup': 'Flat cup', 'hat': 'External flange · silk hat'}, 'planetary': {'spur': 'Single stage · spur', 'helical': 'Single stage · helical', 'double': 'Single stage · double helical', 'two_stage': 'Two stages in cascade', 'two_stage_double': 'Two stages · double helical'}, 'cycloidal': {'single': 'Complete single disc', 'dual': 'Dual disc · opposing eccentrics'}, 'parallel': {'spur': 'Spur teeth', 'helical': 'Helical', 'double': 'Double helix'}, 'internal': {'spur': 'Internal gear · spur', 'helical': 'Internal gear · helical', 'double': 'Internal gear · double helical'}}
+# Registered last so the existing family order and default stay unchanged.
+VARIANTS['planetary']['mixed'] = 'Mixed multistage · 1–4 stages'
 DOUBLE_STYLES = {'joined': 'Joined helices · no groove', 'separated': 'Separate helices · with groove'}
 from parallel_multistage import VARIANTS as PARALLEL_MULTISTAGE_VARIANTS
 VARIANTS['parallel'].update(PARALLEL_MULTISTAGE_VARIANTS)
@@ -71,6 +73,17 @@ FAMILIES['face'] = 'Face gear pair'
 VARIANTS['face'] = FACE_VARIANTS
 SPECS['face'] = FACE_SPECS
 
+# The full registry above is also the file format. New models are individual
+# stages. Legacy trains stay readable without becoming construction choices.
+TOOTH_TYPES = {'spur': 'Spur', 'helical': 'Helical', 'double': 'Double helical'}
+
+
+def catalog_variants(family):
+    if family in ('planetary', 'parallel'):
+        return TOOTH_TYPES
+    return VARIANTS.get(family, {})
+
+
 def is_double(family, variant=None):
     return family == 'double' or variant in ('double', 'two_stage_double', 'three_stage_double') or family=='face' and variant=='double_helical'
 PAIR_FIELDS = COMMON + [('pinion', 'Input pinion teeth', 20, 12, 100, 1), ('wheel', 'Driven wheel teeth', 60, 22, 200, 1), ('output_bore', 'Output bore [mm]', 8, 0, 100, 0.5)]
@@ -81,6 +94,10 @@ ASSEMBLY_FIELDS = [('plate', 'Flange thickness [mm]', 3, 1, 30, 0.5), ('assembly
 def get_specs(family, variant=None, double_style=None):
     if family not in FAMILIES:
         raise ValueError('Unknown family')
+    if family == 'planetary' and variant == 'mixed':
+        # Lazy: the mixed train module is owned by the multistage task.
+        from mixed_train import specs as mixed_specs
+        return list(mixed_specs())
     specs = list(SPECS[family])
     if family == 'face':
         if variant=='double_helical' and double_style is None:double_style='joined'
@@ -168,19 +185,34 @@ def get_specs(family, variant=None, double_style=None):
         specs += [('input_rpm', 'Sun input speed [rpm]', 600, -100000, 100000, 50)] + LOAD_FIELDS[1:]
     else:
         specs += LOAD_FIELDS[:2] if family in ('spur', 'helical', 'double') else LOAD_FIELDS
-    if family in ('bevel','hypoid','rack','face') or family == 'parallel' and variant in PARALLEL_MULTISTAGE_VARIANTS:
-        specs = [(k, label, d, -100000 if k == 'input_rpm' else lo, hi, st) for k, label, d, lo, hi, st in specs]
     if family == 'rack':specs=[(k,label,12 if k=='input_rpm' else d,lo,hi,st) for k,label,d,lo,hi,st in specs]
     from shaft_connections import fields as connection_fields
     return specs + connection_fields(family)
 INTEGER = {'teeth', 'sun', 'planet', 'planets', 'pins', 'output_count', 'starts', 'sun2', 'planet2', 'pinion', 'wheel', 'pinion2', 'wheel2', 'worm_hand', 'rollers', 'crown_teeth', 'segments', 'planet_teeth', 'pairs', 'friction_faces', 'crank_teeth', 'cranks', 'spring_count', 'coils', 'bolt_count', 'bevel_pinion'}
 INTEGER.update(('side_teeth', 'output_teeth', 'spiral_hand', 'output_ring'))
 INTEGER.update(('pinion3', 'wheel3', 'rack_teeth'))
+INTEGER.update({'stage_count'} | {f'{name}{n}' for name in ('sun', 'planet', 'planets', 'pinion', 'wheel') for n in range(1, 5)})
+
+def numeric_parameter_keys(family, variant=None):
+    """Preserve ordinary cross-variant/style settings within their own schema."""
+    if family == 'planetary' and variant == 'mixed':
+        return {spec[0] for spec in get_specs(family, variant)}
+    keys = set()
+    for ordinary in VARIANTS.get(family, {None: None}):
+        if family == 'planetary' and ordinary == 'mixed':
+            continue
+        styles = DOUBLE_STYLES if is_double(family, ordinary) else (None,)
+        for style in styles:
+            keys.update(spec[0] for spec in get_specs(family, ordinary, style))
+    return keys
 
 def defaults(family, variant=None):
     v = {s[0]: s[2] for s in get_specs(family, variant)}
     if family in VARIANTS:
         v['variant'] = variant or next(iter(VARIANTS[family]))
+    if family == 'planetary' and variant == 'mixed':
+        from mixed_train import options
+        v.update({key: default for key, (_, _, default) in options().items()})
     if family == 'differential':
         from differential_wrist import OPTION_DEFAULTS
         v.update(OPTION_DEFAULTS)
@@ -189,7 +221,13 @@ def defaults(family, variant=None):
     if family=='face' and variant=='double_helical':v.update(double_style='joined',gap=0)
     return v
 
-def validate(family, supplied):
+def editor_defaults(family, variant=None):
+    """Start fresh editor drafts at 500 rpm. Keep legacy file and solver fallbacks."""
+    values = defaults(family, variant)
+    values['input_rpm'] = 500
+    return values
+
+def normalized_parameters(family, supplied):
     """Resolve linked options before validating the resulting physical dimensions.
 
     I/O compatibility and printed-shaft preparation precede variant/style
@@ -200,6 +238,13 @@ def validate(family, supplied):
         raise ValueError('Unknown family')
     from precise_numbers import restore,PreciseFloat,SOURCE_KEY,attach,from_text
     supplied=restore(supplied)
+    if family == 'planetary' and supplied.get('variant') == 'mixed':
+        # The mixed train owns its own spec list, options and validation.
+        from mixed_train import normalize as normalize_mixed
+        return normalize_mixed(supplied)
+    if 'construction_preset' in supplied:
+        from construction_presets import validate_preset
+        validate_preset(family, supplied.get('variant'), supplied['construction_preset'], supplied)
     from tooth_tips import KEYS as TIP_KEYS, specs as tip_specs
     requested_tips={key for key in supplied if any(key==name or key.endswith('_'+name) for name in TIP_KEYS)}
     # Inactive stage/variant drafts follow the existing parameter contract:
@@ -316,10 +361,25 @@ def validate(family, supplied):
     values.update(hardware_options(family, supplied))
     from shaft_connections import options as connection_options
     values.update(connection_options(family, supplied))
-    from bushings import options as bushing_options, selected as selected_bushing
+    from bushings import options as bushing_options
     values.update(bushing_options(family, supplied))
     if 'worm_static_friction' in supplied:
         raise ValueError('Static worm tooth friction is no longer a design parameter.')
+    preset = supplied.get('construction_preset', 'standard')
+    if preset != 'standard':
+        # Omitted when standard so ordinary designs keep their historical identity.
+        values['construction_preset'] = preset
+    return values
+
+
+def validate(family, supplied):
+    """Check the resolved construction and all geometry-dependent relationships."""
+    from bushings import selected as selected_bushing
+    values = normalized_parameters(family, supplied)
+    variant = values.get('variant')
+    if family == 'planetary' and variant == 'mixed':
+        # mixed_train.normalize owns the multistage physical checks.
+        return values
     if family in ('spur', 'helical', 'double', 'planetary', 'harmonic', 'worm', 'parallel', 'internal'):
         m = values['module']
         z = values.get('teeth', values.get('sun', 24))
@@ -536,6 +596,8 @@ class Part:
     # Functional identity for the interactive assembly BOM. This is UI
     # metadata, independent of preview roles and canonical export part codes.
     bom_kind: str = ''
+    # Placed end-face recesses on a STEP export copy, in millimetres.
+    end_recess: dict | None = None
 
 def profile_sections(p):
     if p.stations:
@@ -585,6 +647,7 @@ class Design:
     analysis: dict = field(default_factory=dict)
     quality: dict = field(default_factory=dict)
     component_sheets: dict = field(default_factory=dict)
+    stages: list | None = None  # Ordered ordinary-model drafts for a chain.
 
     def asset_folder(self, asset_dir=None):
         from pathlib import Path
@@ -716,8 +779,12 @@ def part_from_kernel(name, result):
     return Part(name,**result)
 
 
-def generate(family, supplied=None, *, quality=None):
+def generate(family, supplied=None, *, quality=None, _operating_notes=True):
     """Normalize once, construct the assembly, then finalize kinematics and reports."""
+    if family == 'planetary' and (supplied or {}).get('variant') == 'mixed':
+        # The mixed train composes its own Design; finalization lives there.
+        from mixed_train import generate as mixed_generate
+        return mixed_generate(supplied or {}, quality=quality)
     v = validate(family, supplied or {})
     from geometry_quality import normalize
     d = Design(family, v, quality=normalize(quality))
@@ -781,6 +848,10 @@ def generate(family, supplied=None, *, quality=None):
     elif family == 'hypoid':
         from hypoid_geometry import build
         build(d)
+    preset = v.get('construction_preset')
+    if preset and preset != 'standard':
+        from construction_presets import apply as apply_construction_preset
+        apply_construction_preset(d, preset)
     from standard_parts import apply_catalog
     apply_catalog(d)
     from hardware import apply_hardware
@@ -799,7 +870,7 @@ def generate(family, supplied=None, *, quality=None):
         from bushings import supports as add_bushing_supports
         add_bushing_supports(d)
     from engineering import attach_report
-    attach_report(d)
+    attach_report(d, operating_notes=_operating_notes)
     if any((p.mesh or p.frame or p.stations or p.double or (abs(p.twist) > 1e-08) for p in d.parts)):
         d.notes.append('Faithful preview export: faceted STEP BRep solids for parts with shared surfaces. Extruded profile circles are sampled with a maximum radial deviation of 0.002 mm; tubes and freeform surfaces use the sampling specified in the guide. Edit dimensions in the generator and regenerate the group. This is not a smooth parametric loft.')
     d.analysis['tooth_profiles'] = [dict(part=p.name, **p.profile_metadata['tooth_profile']) for p in d.parts if 'tooth_profile' in p.profile_metadata]

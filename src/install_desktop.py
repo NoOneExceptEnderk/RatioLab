@@ -13,6 +13,16 @@ from app_paths import APP_ID, resource_path
 
 
 ROOT = Path(__file__).resolve().parent
+PROJECT_MIME = 'application/x-ratiolab-project'
+MIME_XML = f'''<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="{PROJECT_MIME}">
+    <comment>RatioLab project</comment>
+    <comment xml:lang="it">Progetto RatioLab</comment>
+    <glob pattern="*.rtlb"/>
+  </mime-type>
+</mime-info>
+'''
 
 
 def desktop_directory():
@@ -43,7 +53,8 @@ def launcher():
         'Name=RatioLab',
         'Comment=Parametric gear and reducer generator',
         'Comment[it]=Generatore parametrico di ingranaggi e riduttori',
-        f'Exec={command}',
+        f'Exec={command} %F',
+        f'MimeType={PROJECT_MIME};',
         f'Icon={resource_path("branding/ratiolab-icon.png")}',
         'Terminal=false',
         'StartupNotify=true',
@@ -62,16 +73,21 @@ def main(argv=None):
     app_id, contents = launcher()
     data_home = Path(os.environ.get('XDG_DATA_HOME', str(Path.home()/'.local/share')))
     applications = data_home/'applications'
+    mime = data_home/'mime/packages'/f'{app_id}.xml'
     # GNOME matches a window's application ID against this filename.
     targets = [applications/f'{app_id}.desktop']
     desktop = desktop_directory()
     if desktop is not None and desktop.is_dir():
         targets.append(desktop/'RatioLab.desktop')
     if args.dry_run:
-        print('\n'.join(map(str, targets)))
+        print('\n'.join(map(str, [*targets, mime])))
         print(contents)
         return
     applications.mkdir(parents=True, exist_ok=True)
+    mime.parent.mkdir(parents=True, exist_ok=True)
+    mime.write_text(MIME_XML, encoding='utf-8')
+    if shutil.which('update-mime-database'):
+        subprocess.run(['update-mime-database', str(data_home/'mime')], check=True, timeout=15)
     for target in targets:
         target.write_text(contents, encoding='utf-8')
         target.chmod(0o755 if target.parent == desktop else 0o644)

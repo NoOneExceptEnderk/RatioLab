@@ -13,6 +13,8 @@ class Request:
     document_identity: str
     reconcile_token: object
     quality: dict = None
+    stages: list = None
+    activation: tuple[str, int, int] | None = None
 
 
 class LatestOnly:

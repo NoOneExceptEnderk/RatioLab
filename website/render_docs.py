@@ -106,8 +106,10 @@ def rewrite_url(value: str, source: str, route: str, source_ref: str = "main") -
         return value
     else:
         candidate = posixpath.normpath(posixpath.join("docs", posixpath.dirname(source), path))
-    if candidate in TUTORIAL_PROJECTS or candidate in TUTORIAL_IMAGES:
+    if candidate in TUTORIAL_PROJECTS:
         localized = relative_url(candidate, route)
+    elif (image := candidate.removeprefix("website/")) in TUTORIAL_IMAGES:
+        localized = relative_url(image, route)
     elif candidate.startswith("docs/") and candidate[5:] in BY_SOURCE:
         localized = relative_url(BY_SOURCE[candidate[5:]].route, route)
     elif candidate == "index.html":

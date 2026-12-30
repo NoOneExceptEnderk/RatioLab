@@ -3,12 +3,34 @@
 """Operating-rate changes preserve physical angles and generated metadata."""
 import unittest
 from copy import deepcopy
+from dataclasses import replace
 from math import pi
 from geometry import FAMILIES, generate
-from motion import build_plan, update_operating_rates
+from geometry_quality import project
+from motion import build_plan, same_geometry, update_operating_rates
+from solid_geometry import kernel_part
 
 
 class MotionRateTests(unittest.TestCase):
+    def test_desktop_spur_standard_preset_is_an_rpm_only_edit(self):
+        design = generate('spur', {'input_rpm': 0})
+        draft = dict(design.values, teeth=float(design.values['teeth']),
+                     construction_preset='standard', input_rpm=321.125)
+        self.assertTrue(same_geometry(design, 'spur', draft))
+        explicit = replace(design, values=dict(design.values, construction_preset='standard'))
+        self.assertTrue(same_geometry(explicit, 'spur', dict(design.values, input_rpm=321.125)))
+        before = kernel_part(design.parts[0])
+        updated = update_operating_rates(design, draft)
+        self.assertEqual(project(updated)['parameters'], dict(design.values, input_rpm=321.125))
+        self.assertIs(type(updated.values['teeth']), int)
+        self.assertIs(updated.parts[0].outer, design.parts[0].outer)
+        self.assertEqual(kernel_part(updated.parts[0]), before)
+        self.assertEqual(design.values['input_rpm'], 0)
+        shaped = generate('spur', {'construction_preset': 'hub'})
+        self.assertFalse(same_geometry(design, 'spur', shaped.values))
+        self.assertFalse(same_geometry(shaped, 'spur', draft))
+        self.assertFalse(same_geometry(design, 'spur', dict(draft, construction_preset=None)))
+
     def assert_pose(self, actual, expected, count, phase, expected_phase):
         for index in range(count):
             for method in ('matrix', 'deformation', 'warp'):
@@ -139,7 +161,20 @@ class MotionRateTests(unittest.TestCase):
                     update_operating_rates(d, dict(d.values, **{field: value}))
         d = generate('spur')
         with self.assertRaises(ValueError):
-            update_operating_rates(d, dict(d.values, input_rpm=-1))
+            update_operating_rates(d, dict(d.values, input_rpm=-100001))
+
+    def test_signed_input_roundtrip_for_every_family(self):
+        for family in FAMILIES:
+            with self.subTest(family=family):
+                design = generate(family, dict(input_rpm=75))
+                reverse = update_operating_rates(design, dict(design.values, input_rpm=-75))
+                restored = generate(family, project(reverse)['parameters'])
+                self.assertEqual(restored.values['input_rpm'], -75)
+                self.assertEqual(build_plan(reverse).coordinate_rates, build_plan(restored).coordinate_rates)
+                if family != 'differential':
+                    forward = build_plan(design).coordinate_rates
+                    for part, value in build_plan(reverse).coordinate_rates.items():
+                        self.assertAlmostEqual(value, -forward[part])
 
 
 if __name__ == '__main__':

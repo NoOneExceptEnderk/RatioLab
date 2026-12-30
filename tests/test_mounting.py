@@ -17,6 +17,23 @@ class MountingTests(unittest.TestCase):
                     continue
                 with self.subTest(family=f, scheme=scheme):
                     d = generate(f, {'io_scheme': scheme})
+                    if f == 'cycloidal' and scheme in ('eccentric_ring_output', 'output_ring_eccentric'):
+                        # The solid ring itself is the output. Support and frame
+                        # attachment belong to CAD, not to generated adapters.
+                        self.assertNotIn('mount_interfaces', d.analysis)
+                        self.assertFalse(any(p.name.startswith('Attachment_') for p in d.parts))
+                        parts = {p.name: p for p in d.parts}
+                        roles = dict(zip(scheme.split('_'), ('input', 'output', 'fixed')))
+                        rates = d.analysis['kinematics']['stage_results'][0]['rates_rpm']
+                        for member, name in (('ring', 'Ring_pin_carrier'), ('output', 'Flange_pincarrier'),
+                                             ('eccentric', 'Shaft_eccentric')):
+                            part = parts[name]
+                            self.assertGreater(signature(part)['volume_mm3'], 0)
+                            self.assertEqual(part.port['member'], member)
+                            self.assertEqual(part.port['role'], roles[member])
+                            self.assertEqual(part.port['rpm'], rates[member])
+                        self.assertEqual(rates[scheme.split('_')[2]], 0)
+                        continue
                     records = d.analysis['mount_interfaces']
                     self.assertEqual(len(records), 3)
                     self.assertEqual({r['role'] for r in records}, {'input', 'output', 'fixed'})

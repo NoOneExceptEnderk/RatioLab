@@ -229,7 +229,7 @@ class InsertionTests(unittest.TestCase):
         self.command = {'command': 'component.create', 'params': {'name': 'test'}}
         self.design = SimpleNamespace(
             commands=Mock(return_value=[self.command]), prepare_assets=Mock(),
-            token='test', parts=[],
+            family='spur', token='test', parts=[],
         )
         self.client.call = Mock()
         self.client.execute_commands = Mock(return_value={'completed': 1})
@@ -272,6 +272,22 @@ class InsertionTests(unittest.TestCase):
                                        ControlError('View unavailable')]
         self.assertEqual(self.client.insert(self.design), {'completed': 1})
         self.client.execute_commands.assert_called_once()
+
+    def test_insert_frames_only_the_new_group(self):
+        self.client.call.side_effect = [self.registry, {}, {}, {}, {}]
+        self.client.insert(self.design)
+        self.assertEqual(self.client.call.call_args_list[-2:], [
+            call('ui.view', {'view': 'iso'}),
+            call('ui.camera', {'fit': ['Reducers_spur_test']}),
+        ])
+
+    def test_frame_falls_back_to_document_fit_on_older_hosts(self):
+        self.client.call.side_effect = [ControlError('Unknown method'), {}]
+        self.client.frame_component('new group')
+        self.assertEqual(self.client.call.call_args_list, [
+            call('ui.camera', {'fit': ['new group']}),
+            call('ui.view', {'view': 'fit'}),
+        ])
 
 
 @patch('connection.sys.platform', 'linux')

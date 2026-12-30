@@ -50,13 +50,17 @@ class AgentTests(unittest.TestCase):
                     self.assertEqual(unchanged['parameters'],project['parameters'])
                     self.assertEqual(unchanged['revision'],0)
                     self.assertEqual(details['defaults'],project['parameters'])
-                    self.assertIn('bearing_mode',details['options'])
-                    if family=='rack':
+                    if variant == 'mixed':
+                        self.assertNotIn('bearing_mode', details['options'])
+                        self.assertEqual(details['io_schemes'], {})
+                    elif family=='rack':
                         # This construction has a fixed pinion input and a
                         # linear rack output, with no selectable rotary I/O pair.
                         self.assertEqual(details['io_schemes'],{})
                     elif family not in ('spur','helical','double','differential'):
                         self.assertTrue(details['io_schemes'])
+                    if variant != 'mixed':
+                        self.assertIn('bearing_mode', details['options'])
                     self.service.project_close(**self.ref(unchanged))
 
     def test_face_double_styles_accept_saved_canonical_grooves_and_roundtrip(self):
@@ -226,6 +230,19 @@ class AgentTests(unittest.TestCase):
                 self.assertCode('already_exists',self.service.export,**self.ref(project),path=kind,kind=kind)
                 self.assertEqual((folder/'sentinel').read_text(),'keep')
 
+    def test_selected_step_engraving_and_unsupported_selections(self):
+        ref = self.ref(self.create('parallel'))
+        result = self.service.export(**ref, path='marked', kind='step', components=[2], phase_marks='dimples')
+        folder = self.root/result['path']
+        self.verify_manifest(folder)
+        data = json.loads((folder/'step-info.json').read_text())
+        self.assertEqual(data['phase_marks'], 'dimples')
+        self.assertEqual(data['scope']['source_indices'], [2])
+        self.assertCode('invalid_geometry', self.service.export, **ref, path='support', kind='step', components=[3], phase_marks='lines')
+        self.assertCode('invalid_arguments', self.service.export, **ref, path='stl', kind='stl', phase_marks='both')
+        self.assertFalse((self.root/'support').exists())
+        self.assertFalse((self.root/'stl').exists())
+
     def test_cancelled_generation_save_and_export_publish_nothing(self):
         cancelled=Event();real_generate=agent.generate
         def stop_generation(*args):
@@ -277,7 +294,10 @@ class AgentTests(unittest.TestCase):
         report=self.service.search(**self.ref(project),axes=dict(wheel=[60,66]),settings=dict(target=3,tolerance_percent=0))
         self.assertTrue(report['complete']);self.assertEqual(len(report['search']['proposals']),1)
         self.assertEqual(report['search']['proposals'][0]['ratio'],-3)
-        partial=self.service.search(**self.ref(project),axes=dict(wheel=[60,66]),settings=dict(max_candidates=1))
+        filtered=self.service.search(**self.ref(project),axes=dict(wheel=[60,66]),settings=dict(max_candidates=1))
+        self.assertTrue(filtered['complete'])
+        self.assertEqual((filtered['search']['generated'],filtered['search']['pruned']),(1,1))
+        partial=self.service.search(**self.ref(project),axes=dict(wheel=[60,66]),settings=dict(tolerance_percent=20,max_candidates=1))
         self.assertFalse(partial['complete']);self.assertIn('budget',partial['search']['reason'])
         stop=Event();stop.set()
         checked=self.service.interference(**self.ref(project),cancel=stop)

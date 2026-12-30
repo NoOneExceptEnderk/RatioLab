@@ -72,6 +72,22 @@ class ExportGuiTests(unittest.TestCase):
             self.app.export_confirm.emit('clicked')
             pump_until(lambda:not self.app.busy)
 
+    def count_messages(self, *keys):
+        """Check message selection even with an older installed language pack."""
+        import ui_language
+        tables = ui_language.catalog()['translations']
+        for language in ('it', 'zh-CN'):
+            table = tables[language]
+            missing = {key: f'[{language}] {key}' for key in keys if key not in table}
+            if missing:
+                overlay = patch.dict(table, missing)
+                overlay.start()
+                self.addCleanup(overlay.stop)
+        for clear in (ui_language.translate.cache_clear, ui_language._templates.cache_clear):
+            clear()
+            self.addCleanup(clear)
+        return tables
+
     def test_background_completion_runs_with_continuously_ready_default_sources(self):
         from ratiolab_checks import _wait_for_context
         a=self.app
@@ -94,6 +110,65 @@ class ExportGuiTests(unittest.TestCase):
         self.assertTrue((folders[0]/'assembly.step').is_file())
         self.assertEqual(len(list((folders[0]/'step-parts').glob('*.step'))),len(self.app.design.parts))
         self.assertTrue(self.app.export_menu.get_sensitive())
+
+    def test_step_engraving_is_independent_of_motion_and_resets(self):
+        from solid_geometry import signature
+        app = self.app
+        for key in ('phase_dimples', 'phase_lines'):
+            toggle = app.view_options[key]
+            self.addCleanup(toggle.set_active, toggle.get_active())
+            toggle.set_active(False)
+        app.open_export('step')
+        pump_until(app.export_phase_marks.get_mapped)
+        self.assertEqual(app.export_phase_marks.get_selected(), 0)
+        app.export_phase_marks.set_selected(3)
+        self.click('STEP for CAD')
+        folder, = app.output_dir.glob('*.step-export')
+        report = json.loads((folder/'step-info.json').read_text())
+        self.assertEqual(report['phase_marks'], 'both')
+        self.assertLess(report['components'][0]['sampled_volume_mm3'], signature(app.design.parts[0])['volume_mm3'])
+        self.assertEqual(app.canvas.phase_marks, 'none')
+        app.open_export('stl')
+        self.assertFalse(app.export_phase_marks.get_parent().get_visible())
+        app.export_format.set_selected(0)
+        pump_until(app.export_phase_marks.get_mapped)
+        self.assertEqual(app.export_phase_marks.get_selected(), 0)
+        app.export_menu.popdown()
+
+    def test_phase_markers_are_preview_only_in_a_complete_package(self):
+        from hashlib import sha256
+        app = self.app
+        app.load_config_data(dict(format='solidcraft-riduttori/1', family='spur', parameters={}))
+        pump_until(lambda: app.canvas.gl and app.canvas.scene and app.canvas.design.family == 'spur' and not app.pending)
+        # Export feedback can resize the viewport between two captures.
+        canvas = app.canvas
+        self.addCleanup(canvas.set_size_request, *canvas.get_size_request())
+        self.addCleanup(canvas.set_halign, canvas.get_halign())
+        self.addCleanup(canvas.set_valign, canvas.get_valign())
+        canvas.set_halign(Gtk.Align.CENTER)
+        canvas.set_valign(Gtk.Align.CENTER)
+        canvas.set_size_request(480, 360)
+        pump_until(lambda: (canvas.get_width(), canvas.get_height()) == (480, 360))
+        app.canvas.view('top')
+        pump_until(lambda: app.canvas.camera_transition is None)
+        self.assertTrue(any(part.phase_markers for part in app.canvas.scene.parts))
+        toggles = [app.view_options[key] for key in ('phase_dimples', 'phase_lines')]
+        for toggle in toggles:
+            self.addCleanup(toggle.set_active, toggle.get_active())
+        output = app.output_dir
+        files = []
+        for enabled in (False, True):
+            for toggle in toggles:
+                toggle.set_active(enabled)
+            app.output_dir = output / ('shown' if enabled else 'hidden')
+            app.output_dir.mkdir()
+            self.click('Export package')
+            package, = app.output_dir.glob('*.package')
+            self.assertEqual((canvas.get_width(), canvas.get_height()), (480, 360))
+            files.append({name: sha256((package / name).read_bytes()).hexdigest()
+                          for name in ('assembly.step', 'model.stl', 'preview.png')})
+            self.assertEqual(app.canvas.phase_marks, 'both' if enabled else 'none')
+        self.assertEqual(files[0], files[1])
 
     def test_profiles_menu_labels_helical_sections(self):
         self.click('SVG / DXF profiles')
@@ -164,6 +239,52 @@ class ExportGuiTests(unittest.TestCase):
         self.assertFalse(a.export_confirm.get_sensitive())
         a.export_confirm.emit('clicked')
         self.assertEqual(len(list(a.output_dir.iterdir())),1)
+
+    def test_one_component_scope_and_completed_destination_follow_the_language(self):
+        app = self.app
+        self.addCleanup(app.language.change, 'en')
+        app.components.open()
+        app.export_format.set_selected(2)
+        app.update_export_scope()
+        self.assertEqual(app.bom_summary.get_text(), '1 component')
+        self.assertEqual(app.export_count.get_text(), '1 component · complete assembly')
+        app.export_scope.set_selected(1)
+        self.assertEqual(app.export_count.get_text(), 'Select current components in Tools → Components.')
+        self.assertFalse(app.export_confirm.get_sensitive())
+        app.components.select((0,))
+        self.assertTrue(app.export_confirm.get_sensitive())
+        app.output_dir = app.output_dir / 'Wheel · Gear · {arg0}'
+        self.click('SVG / DXF profiles')
+        folder, = app.output_dir.glob('*.selected-profiles')
+        scope = '{arg0} selected / 1 component'
+        caption = 'Export 1 selected component · nominal pose · includes hidden selections'
+        result = 'Selected components only · 1 source position · nominal mm · {arg0}'
+        tables = self.count_messages(scope, caption, result)
+        for code in ('en', 'it', 'zh-CN', 'en'):
+            app.language.change(code)
+            messages = tables[code]
+            with self.subTest(language=code):
+                self.assertEqual(app.export_count.get_text(), messages.get(scope, scope).format(arg0=1))
+                self.assertEqual(app.export_names.get_text(), '001 · Gear')
+                self.assertEqual(app.components.export_text.get_text(), messages.get(caption, caption))
+                self.assertEqual(app.status.get_text(), messages.get(result, result).format(arg0=folder))
+                self.assertEqual(app.export_feedback.destination.get_text(), str(folder.parent))
+
+    def test_purchase_count_is_independent_of_the_component_count(self):
+        app = self.app
+        self.addCleanup(app.language.change, 'en')
+        app.load_config_data(dict(format='solidcraft-riduttori/1', family='spur',
+                                  parameters={'bearing_mode': 'gear'}))
+        pump_until(lambda: not app.pending and not app.busy)
+        summary = '{arg0} components · {arg1} to purchase'
+        tooltip = 'BOM: 1 component to purchase'
+        tables = self.count_messages(summary, tooltip)
+        for code in ('en', 'it', 'zh-CN', 'en'):
+            app.language.change(code)
+            messages = tables[code]
+            with self.subTest(language=code):
+                self.assertEqual(app.bom_summary.get_tooltip_text(), messages.get(tooltip, tooltip))
+                self.assertEqual(app.bom_summary.get_text(), messages.get(summary, summary).format(arg0=3, arg1=1))
 
     def test_selected_bom_is_explained_and_component_shortcut_opens_same_flow(self):
         a=self.app;c=a.components;c.open();c.select((0,))

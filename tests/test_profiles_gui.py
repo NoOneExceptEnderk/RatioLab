@@ -63,6 +63,16 @@ class ProfileShaderTests(unittest.TestCase):
             g.UseProgram(program)
             uniform=lambda name:g.GetUniformLocation(program,name.encode())
             g.UniformMatrix4fv(uniform('model'),1,0,(C.c_float*16)(*IDENTITY));g.Uniform4f(uniform('ropeShape'),0,0,0,0)
+            # The ordinary harmonic uses the identity material frame. An
+            # uninitialized GL matrix is all zeros, disabling all displacement.
+            g.UniformMatrix4fv(uniform('flexFrame'),1,0,(C.c_float*16)(*IDENTITY))
+            def feedback():
+                g.BindBuffer(0x8C8E,buffers[1]);g.BufferData(0x8C8E,12,None,0x88E8);extra['BindBufferBase'](0x8C8E,0,buffers[1])
+                g.Enable(0x8C89);extra['BeginTransformFeedback'](0);g.DrawArrays(0,0,1);extra['EndTransformFeedback']();g.Disable(0x8C89)
+                result=(C.c_float*3)();mapped=extra['MapBufferRange'](0x8C8E,0,12,1)
+                self.assertTrue(mapped,'Transform feedback buffer could not be read')
+                C.memmove(result,mapped,12);self.assertTrue(extra['UnmapBuffer'](0x8C8E))
+                return result
             for teeth,factor in [(30,1.5),(60,1),(160,.5)]:
                 d=generate('harmonic');rp=teeth;a,b=ellipse_axes(rp,2*factor)
                 coefficients=arc_coefficients(a,b,rp);g.Uniform4f(uniform('arcFirst'),*coefficients[:4]);g.Uniform4f(uniform('arcSecond'),*coefficients[4:])
@@ -74,13 +84,22 @@ class ProfileShaderTests(unittest.TestCase):
                         for flex,wave in [(0,0),(.4,1.5),(-1,3),(1e9+.4,-1e10+1.5)]:
                             flex,wave=wrapped_angle(flex),wrapped_angle(wave)
                             g.Uniform4f(uniform('flexShape'),flex,wave,a,b)
-                            g.BindBuffer(0x8C8E,buffers[1]);g.BufferData(0x8C8E,12,None,0x88E8);extra['BindBufferBase'](0x8C8E,0,buffers[1])
-                            g.Enable(0x8C89);extra['BeginTransformFeedback'](0);g.DrawArrays(0,0,1);extra['EndTransformFeedback']();g.Disable(0x8C89)
-                            result=(C.c_float*3)();mapped=extra['MapBufferRange'](0x8C8E,0,12,1)
-                            self.assertTrue(mapped,'Transform feedback buffer could not be read')
-                            C.memmove(result,mapped,12);self.assertTrue(extra['UnmapBuffer'](0x8C8E))
+                            result=feedback()
                             expected=map_point(u,-3,weight,a,b,rp,flex,wave)
                             self.assertLess(hypot(result[0]-expected[0],result[1]-expected[1]),.00015,(teeth,weight,u,flex,wave,list(result),expected))
+            # Old model pose shifts X by 5, free span is world X=5..15.
+            # Shorten by four, then turn X into Y and translate. Both seats
+            # retain their depths outside the free span.
+            g.Uniform4f(uniform('flexBody'),0,1,0,0)
+            g.Uniform1f(uniform('placing'),1)
+            g.UniformMatrix4fv(uniform('model'),1,0,(C.c_float*16)(*IDENTITY[:12],5,0,0,1))
+            g.UniformMatrix4fv(uniform('placement'),1,0,(C.c_float*16)(0,1,0,0,-1,0,0,0,0,0,1,0,2,7,0,1))
+            g.Uniform4f(uniform('stretchStart'),5,0,0,10)
+            g.Uniform4f(uniform('stretchAxis'),1,0,0,-4)
+            for x,y in [(-2,10),(0,12),(5,15),(10,18),(12,20)]:
+                raw=(C.c_float*9)(x,1,3,0,0,1,0,0,0)
+                g.BindBuffer(0x8892,buffers[0]);g.BufferData(0x8892,C.sizeof(raw),raw,0x88E8)
+                self.assertEqual(tuple(feedback()),(1,y,3))
             self.assertEqual(g.GetError(),0)
         finally:
             g.Disable(0x8C89);g.BindVertexArray(0);g.DeleteBuffers(2,buffers);g.DeleteVertexArrays(1,C.byref(vao));g.DeleteShader(shader);g.DeleteShader(fragment);g.DeleteProgram(program);g.UseProgram(0)

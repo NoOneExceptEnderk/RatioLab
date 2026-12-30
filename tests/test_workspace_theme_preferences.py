@@ -17,7 +17,7 @@ from unittest.mock import patch
 import cairo
 import gi
 gi.require_version('Gtk', '4.0')
-from gi.repository import Gtk, Gdk, Gio
+from gi.repository import Gtk, Gdk, Gio, Graphene
 import app as module
 import app_paths
 from geometry import generate
@@ -35,7 +35,10 @@ class WorkspaceThemePreferencesTests(unittest.TestCase):
         self.temp = TemporaryDirectory(prefix='ratiolab-theme-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        env = patch.dict(os.environ, dict(XDG_CONFIG_HOME=str(self.root/'config'),
+        # macOS uses ~/Library. Keep the temporary home through close_apps
+        # and pass it to the fresh processes used to test preference reloads.
+        env = patch.dict(os.environ, dict(HOME=str(self.root), USERPROFILE=str(self.root),
+                         XDG_CONFIG_HOME=str(self.root/'config'),
                          XDG_DATA_HOME=str(self.root/'data'), APPDATA=str(self.root/'roaming'),
                          LOCALAPPDATA=str(self.root/'local'), RATIOLAB_UPDATE_CHECK='0'))
         env.start()
@@ -61,6 +64,102 @@ class WorkspaceThemePreferencesTests(unittest.TestCase):
         self.assertIsNone(app.canvas.failure)
         self.assertIsNone(app.canvas.get_error())
         return app
+
+    def test_floating_workspace_keeps_the_camera_and_separates_controls(self):
+        settings = Gtk.Settings.get_default()
+        self.addCleanup(settings.set_property, 'gtk-enable-animations', settings.get_property('gtk-enable-animations'))
+        settings.set_property('gtk-enable-animations', True)
+        app = self.launch()
+        camera, token = app.canvas.camera_state(), app.document.token
+        self.assertTrue(wait_until(lambda: app.canvas.render_serial and app.win.has_css_class('opening')))
+        self.assertTrue(wait_until(lambda: not app.win.has_css_class('opening')))
+        self.assertEqual(app.canvas.camera_state(), camera)
+        self.assertEqual(app.document.token, token)
+        # Inspect the composited view without requesting a fresh GL frame:
+        # re-rendering here would hide a texture lost during the entrance.
+        view = app.preview_overlay
+        snapshot = Gtk.Snapshot()
+        Gtk.WidgetPaintable.new(view).snapshot(snapshot, view.get_width(), view.get_height())
+        w, h = view.get_width(), view.get_height()
+        middle = Graphene.Rect().init(w/4, h/3, w/2, h/3)
+        texture = app.win.get_renderer().render_texture(snapshot.to_node(), middle)
+        image = cairo.ImageSurface.create_from_png(BytesIO(texture.save_to_png_bytes().get_data()))
+        green = 1 if sys.byteorder == 'little' else 2
+        self.assertGreater(max(bytes(image.get_data())[green::4]), 150, 'No visible model after the entrance')
+        def bounds(widget):
+            ok, rect = widget.compute_bounds(app.win)
+            self.assertTrue(ok)
+            return rect
+        header, actions = map(bounds, (app.header_bar, app.secondary_toolbar))
+        left, view = map(bounds, (app.parameter_panel, app.canvas))
+        first, second = (bounds(app.metric_cards.get_child_at_index(i).get_child()) for i in range(2))
+        self.assertGreater(actions.get_y() - header.get_y() - header.get_height(), 5)
+        self.assertGreater(view.get_x() - left.get_x() - left.get_width(), 5)
+        self.assertGreater(second.get_x() - first.get_x() - first.get_width(), 5)
+        self.assertGreater(bounds(app.motion_bar).get_y() - first.get_y() - first.get_height(), 5)
+        self.assertEqual(app.parameter_panel.get_width(), 230)
+        app.theme_switch.set_active(True)
+        pump(.1)
+        self.assertGreater(bounds(app.secondary_toolbar).get_y() - header.get_y() - header.get_height(), 5)
+        app.theme_switch.set_active(False)
+        app.refresh()
+        pump(.1)
+        self.assertFalse(app.win.has_css_class('opening'))
+        self.assertEqual(app.canvas.camera_state(), camera)
+
+    def test_presets_and_imports_keep_the_plane_and_ribbons_without_restarting(self):
+        import theme_preferences as themes
+        app = self.launch()
+        app.settings_button.emit('clicked')
+        editor = app.settings.theme_editor
+        camera, token = app.canvas.camera_state(), app.document.token
+        for mode in themes.MODES:
+            app.theme_selector.set_selected(themes.MODES.index(mode))
+            for name in (*themes.PRESETS, 'custom'):
+                with self.subTest(mode=mode, preset=name):
+                    if name == 'custom':
+                        editor.commit(*themes.import_theme(dict(format='ratiolab-theme/1',
+                            mode=mode, colors={'accent': '#b249d0'}), editor.config))
+                    else:
+                        editor.choose_preset(name)
+                    self.assertTrue(app.canvas.workspace_plane)
+                    self.assertTrue(app.win.has_css_class('parameter-ribbons'))
+                    self.assertTrue(app.win.has_css_class('armonia'))
+                    self.assertFalse(app.workspace_plane.tick)
+                    self.assertEqual(app.canvas.palette, themes.viewport(mode, editor.config))
+                    self.assertEqual(app.canvas.camera_state(), camera)
+                    self.assertEqual(app.document.token, token)
+
+    def test_reduced_motion_opens_with_controls_and_model_together(self):
+        settings = Gtk.Settings.get_default()
+        self.addCleanup(settings.set_property, 'gtk-enable-animations', settings.get_property('gtk-enable-animations'))
+        settings.set_property('gtk-enable-animations', False)
+        app_paths.save_preferences(animations='system')
+        app = self.launch()
+        self.assertTrue(wait_until(lambda: app.canvas.render_serial > 0))
+        self.assertTrue(app.canvas.workspace_plane)
+        self.assertFalse(app.win.has_css_class('opening'))
+        self.assertEqual(app.canvas.palette['background'], (12/255, 16/255, 20/255))
+        self.assertTrue(app.header_bar.get_mapped())
+
+    def test_workspace_can_animate_with_desktop_motion_disabled(self):
+        settings = Gtk.Settings.get_default()
+        self.addCleanup(settings.set_property, 'gtk-enable-animations', settings.get_property('gtk-enable-animations'))
+        settings.set_property('gtk-enable-animations', False)
+        app_paths.save_preferences(theme='light')
+        app = self.launch()
+        self.assertTrue(wait_until(lambda: 0 < app.workspace_plane.progress < 1))
+        app.settings_button.emit('clicked')
+        choice = app.settings.animations
+        choice.set_selected(1)
+        self.assertFalse(settings.get_property('gtk-enable-animations'))
+        self.assertFalse(app.workspace_plane.tick)
+        self.assertEqual(app_paths.load_preferences()['animations'], 'off')
+        choice.set_selected(0)
+        self.assertTrue(settings.get_property('gtk-enable-animations'))
+        choice.set_selected(2)
+        self.assertEqual(app_paths.load_preferences()['animations'], 'system')
+        self.assertFalse(app.workspace_plane.tick)
 
     def test_theme_switch_changes_theme_directly_without_editing_project(self):
         app=self.launch()
@@ -155,7 +254,7 @@ for w in a.get_windows():w.destroy()
             app.theme_selector.set_selected(theme)
             for scale in (2, 1, 0):
                 app.text_size.set_selected(scale)
-                expected = (38, 56, 70) if theme else (233, 238, 244)
+                expected = (38, 56, 70) if theme else (244, 246, 247)
                 expected_scale = (1, 1.25, 1.5)[scale]
                 def displayed_style_ready():
                     color=app.project_title.get_style_context().get_color()
@@ -197,6 +296,7 @@ for w in a.get_windows():w.destroy()
             app.theme_selector.set_selected(selected)
             captured = []
             app.canvas.capture_png(lambda data, error: captured.append((data, error)))
+            self.assertTrue(wait_until(lambda: bool(captured)), 'Preview capture did not complete')
             self.assertEqual(len(captured), 1)
             png, error = captured[0]
             self.assertIsNone(error)

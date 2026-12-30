@@ -24,8 +24,13 @@ updates in the desktop program; see the platform differences below.
 Interface roles cover the window, panels/buttons, input fields, primary and
 secondary text, accent color and dividers. Related hover/focus colors are
 derived by the editor. View roles cover background, grid, orientation labels
-and selected-component highlighting. Model part colors retain their existing
-meaning.
+and selected-component highlighting. Matte preview and catalog colors follow
+the accent and view background. Project materials and exports do not change.
+
+**Interface animations** controls the opening sequence and parameter groups.
+Choose **Enabled** (default), **Disabled** or **Follow system**. The last option
+respects the system's reduced-motion preference. The setting is local to RatioLab
+and does not control mechanism playback. Click or press a key to skip the opening.
 
 The app remembers the selected palette independently for dark and light modes.
 Edits also belong to one **mode and preset**: changing a dark Nord color does

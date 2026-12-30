@@ -13,6 +13,13 @@ pub type P3 = [f64; 3];
 pub type Face = Vec<Vec<P3>>;
 pub(crate) type Section = (f64, f64, Vec<Point>);
 #[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct EndRecess {
+    pub(crate) cap: usize,
+    pub(crate) mouths: Vec<Vec<P3>>,
+    pub(crate) faces: Vec<Face>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Station {
     pub(crate) z: f64,
     pub(crate) outer: Vec<Point>,
@@ -55,6 +62,8 @@ pub struct Part {
     pub(crate) alternate_diagonal: bool,
     #[serde(default)]
     pub(crate) fixed_first_bore: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) end_recess: Option<EndRecess>,
     #[serde(default = "crate::sampling::default_tolerance")]
     pub(crate) surface_tolerance_mm: f64,
 }
@@ -135,6 +144,20 @@ impl Part {
                 .any(|v| !v.is_finite())
         {
             return Err("Invalid nominal solid geometry".into());
+        }
+        if let Some(recess) = &p.end_recess {
+            if recess.cap > 1
+                || !p.mesh.is_empty()
+                || recess.mouths.is_empty()
+                || recess.faces.is_empty()
+                || recess
+                    .mouths
+                    .iter()
+                    .chain(recess.faces.iter().flatten())
+                    .any(|l| l.len() < 3 || l.iter().flatten().any(|v| !v.is_finite()))
+            {
+                return Err("Invalid end-face recess geometry".into());
+            }
         }
         Ok(p)
     }
@@ -356,7 +379,8 @@ pub(crate) fn validate_levels(p: &Part, levels: &[Vec<Vec<P3>>]) -> Result<()> {
         .flat_map(|l| l.iter())
         .map(|l| 2 * l.len())
         .sum::<usize>()
-        + 2;
+        + 2
+        + p.end_recess.as_ref().map_or(0, |recess| recess.faces.len());
     if count > 250000 {
         return Err(
             "Solid too detailed: reduce tooth count, width or helix angle (250,000 face limit)."
@@ -421,7 +445,9 @@ pub(crate) fn next_face(p: &Part, levels: &[Vec<Vec<P3>>], pos: &mut FacePositio
         }
     }
     if pos.cap >= 2 {
-        return None;
+        let face = p.end_recess.as_ref()?.faces.get(pos.cap - 2)?.clone();
+        pos.cap += 1;
+        return Some(face);
     }
     let loops = if pos.cap == 0 {
         levels[0]
@@ -431,19 +457,21 @@ pub(crate) fn next_face(p: &Part, levels: &[Vec<Vec<P3>>], pos: &mut FacePositio
     } else {
         levels.last()?.clone()
     };
+    let mut loops: Face = loops
+        .into_iter()
+        .map(|l| {
+            l.iter()
+                .enumerate()
+                .filter(|(i, q)| **q != l[(i + l.len() - 1) % l.len()])
+                .map(|(_, q)| *q)
+                .collect()
+        })
+        .collect();
+    if let Some(recess) = p.end_recess.as_ref().filter(|recess| recess.cap == pos.cap) {
+        loops.extend(recess.mouths.iter().cloned());
+    }
     pos.cap += 1;
-    Some(
-        loops
-            .into_iter()
-            .map(|l| {
-                l.iter()
-                    .enumerate()
-                    .filter(|(i, q)| **q != l[(i + l.len() - 1) % l.len()])
-                    .map(|(_, q)| *q)
-                    .collect()
-            })
-            .collect(),
-    )
+    Some(loops)
 }
 pub(crate) struct Faces<'a> {
     part: &'a Part,

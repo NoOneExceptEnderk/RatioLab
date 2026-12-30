@@ -8,21 +8,38 @@ from parallel_multistage import VARIANTS as PARALLEL_MULTISTAGE_VARIANTS
 from dataclasses import dataclass, field
 from math import pi, remainder, isfinite
 from copy import copy, deepcopy
-from parallel_multistage import VARIANTS as PARALLEL_MULTISTAGE_VARIANTS
+from precise_numbers import SOURCE_KEY
 
 SPEED_KEYS = frozenset(('input_rpm', 'input_b_rpm', 'output_difference_rpm'))
 
 
-def same_geometry(design, family, values):
+def same_geometry(design, family, values, *, stages=None):
     """The supported rotary families have no speed-dependent construction."""
-    from precise_numbers import SOURCE_KEY
     def geometric(values):
         result={key:value for key,value in values.items() if key not in SPEED_KEYS and key!=SOURCE_KEY}
+        if result.get('construction_preset') == 'standard' and (family, values.get('variant')) != ('planetary', 'mixed'):
+            result.pop('construction_preset')
         sources={key:value for key,value in values.get(SOURCE_KEY,{}).items() if key not in SPEED_KEYS}
         if sources:result[SOURCE_KEY]=sources
         return result
+    if design and design.stages is not None:
+        return bool(family == design.family and stages is not None and len(design.stages) == len(stages)
+                    and all(a['family'] == b['family'] and a['angle'] == b['angle']
+                            and geometric(a['parameters']) == geometric(b['parameters'])
+                            for a, b in zip(design.stages, stages, strict=True)))
     return bool(design and design.family==family and geometric(design.values)==geometric(values))
 
+
+def stage_roll_only(before, after):
+    """Return whether only the placement of the same ordered stage parts changed."""
+    return bool(before and after and before.stages and after.stages
+                and before.family == after.family
+                and before.values == after.values and before.quality == after.quality
+                and len(before.stages) == len(after.stages)
+                and before.stages != after.stages
+                and all(previous['family'] == current['family']
+                        and previous['parameters'] == current['parameters']
+                        for previous, current in zip(before.stages, after.stages, strict=True)))
 
 
 def update_operating_rates(design, values):
@@ -49,8 +66,8 @@ def update_operating_rates(design, values):
     # Reuse the accepted physical scalars as well as their surfaces; only speed
     # values and their source map come from this operating-only edit. In
     # particular, Rust's integer tooth-count contract must remain intact.
-    d.values = {key: value if key in SPEED_KEYS or key == '_decimal_inputs'
-                else design.values[key] for key, value in values.items()}
+    d.values = {key: value if key in SPEED_KEYS or key == SOURCE_KEY else design.values[key]
+                for key, value in values.items() if (key, value) != ('construction_preset', 'standard')}
     d.analysis = dict(design.analysis)
     for key in ('input', 'output', 'kinematics', 'interstage_mounting'):
         if key in d.analysis:d.analysis[key] = deepcopy(d.analysis[key])
@@ -60,6 +77,7 @@ def update_operating_rates(design, values):
         p.port = dict(p.port)
     f, v, r = d.family, d.values, d.analysis
     rpm = v['input_rpm']
+    mixed = f == 'planetary' and v.get('variant') == 'mixed'
     if f == 'rack':
         from rack_geometry import operating
         operating(d)
@@ -93,6 +111,12 @@ def update_operating_rates(design, values):
     elif f == 'parallel' and v['variant'] in PARALLEL_MULTISTAGE_VARIANTS:
         from parallel_multistage import apply_kinematics
         apply_kinematics(d)
+    elif mixed:
+        # The mixed adapter refreshes stages and ports from the Rust plan
+        # without regenerating geometry; the shared summary below owns the
+        # scalar input/output and power records.
+        from mixed_train import apply_rates
+        apply_rates(d)
     elif f in TRIPLES:
         stages = r['kinematics']['stage_results']
         speed = rpm
@@ -123,7 +147,8 @@ def update_operating_rates(design, values):
     r['input'].update(rpm=rpm, power_W=v['input_torque']*rpm*2*pi/60)
     if 'output' in r:
         out = r['output']
-        out.update(rpm=rpm/r['signed_ratio'], power_W=r['input']['power_W']*r['assumed_efficiency'])
+        output_rpm = r['kinematics']['stage_results'][-1]['output_rpm'] if mixed else rpm/r['signed_ratio']
+        out.update(rpm=output_rpm, power_W=r['input']['power_W']*r['assumed_efficiency'])
         nominal = f"Nominal output {out['rpm']:.2f} rpm · estimated torque {out['torque_magnitude_Nm']:.3f} N·m (assumed η {r['assumed_efficiency']*100:g}%)"
         d.metrics = [nominal if line.startswith('Nominal output ') else line for line in d.metrics]
     return d
@@ -179,6 +204,47 @@ def part_axis(p):
         return ((0, p.center[1], p.z), (1, 0, 0))
     return ((*p.center, 0), (0, 0, 1))
 
+
+def stage_flex_motion(child, index):
+    """Local material and wave rates per unit input for an ordinary child."""
+    part = child.parts[index]
+    if child.family != 'harmonic' or not part.name.startswith('Flexspline'):
+        return None
+    rates = child.analysis['kinematics']['stage_results'][0]['rates_rpm']
+    wave = part.profile_metadata['wave_mapping']
+    x, y = part.center
+    primary = child.values['input_rpm']
+    if primary == 0:
+        from kinematics import coefficients, solve
+        rates = solve(coefficients(child.family, child.values), child.values['io_scheme'], 1)['rates_rpm']
+        primary = 1
+    return dict(kind='flex', material=rates['flex']/primary, wave=rates['wave']/primary,
+                frame=((x, y, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)),
+                shape=(*wave['ellipse_axes_mm'], wave['pitch_radius_mm'],
+                       wave['body_length_mm'], wave['diaphragm_mm']))
+
+
+def flex_shape(design, index):
+    """Shape and optional frame for renderer material buffers."""
+    part = design.parts[index]
+    if design.stages is not None:
+        info = part.port.get('flex')
+        if info is not None:
+            return info['shape'], info['frame'], info['arc_coefficients']
+    elif design.family == 'harmonic' and part.name.startswith('Flexspline'):
+        wave = part.profile_metadata['wave_mapping']
+        return ((*wave['ellipse_axes_mm'], wave['pitch_radius_mm'],
+                 wave['body_length_mm'], wave['diaphragm_mm']),
+                None, wave['arc_coefficients'])
+    return None
+
+
+def frame_matrix(frame):
+    """Render a rigid frame in column-major order."""
+    o, x, y, z = frame
+    return (*x, 0., *y, 0., *z, 0., *o, 1.)
+
+
 @dataclass(frozen=True)
 class _KernelPose:
     parameters: dict
@@ -231,18 +297,21 @@ class MotionPlan:
         return self.flex[index](phase) if index in self.flex else None
 
 def build_plan(d, previous=None, phase=0):
-    """Build nominal motion, retaining every angle for a speed-only rebuild.
+    """Build nominal motion, retaining angles for a speed-only edit or stage roll.
 
-    Callers may pass a previous plan only when geometry is identical.
+    Callers may pass a previous plan only when the ordered moving components
+    and their local geometry are the same.
     The phase is its current display phase, not an elapsed time in seconds.
     """
     plan = MotionPlan()
     f = d.family
     v = d.values
     parts = d.parts
-    primary = v.get('input_rpm', 0)
+    # Preview phase and pose rates operate on sampled numbers. Keep authored
+    # exact sources on the design, outside rate and phase-offset arithmetic.
+    primary = float(v.get('input_rpm', 0))
     classic=f=='differential' and v.get('configuration','wrist')=='classic'
-    secondary = v.get('output_difference_rpm' if classic else 'input_b_rpm', 0) if f == 'differential' else 0
+    secondary = float(v.get('output_difference_rpm' if classic else 'input_b_rpm', 0)) if f == 'differential' else 0
     ref = ((max(abs(x) for x in d.analysis['kinematics']['rates_rpm'].values()) if classic else max(abs(primary), abs(secondary))) or 1.0)
     plan.reference_rpm = ref
     if primary == secondary == 0:
@@ -270,6 +339,33 @@ def build_plan(d, previous=None, phase=0):
         plan.poses[index] = _KernelPose(dict(kind='orbital',spin_rate=spin,
             spin_offset=plan.coordinate_offsets[index,'spin'],orbit_rate=orbit,
             orbit_offset=plan.coordinate_offsets[index,'orbit'],center=center))
+    if d.stages is not None:
+        for i, p in enumerate(parts):
+            port = p.port
+            if 'flex' in port:
+                material, wave = port['rpm']/ref, port['flex']['wave_rpm']/ref
+                material_angle = angle((i, 'spin'), material)
+                wave_angle = angle((i, 'wave'), wave)
+                shape = tuple(port['flex']['shape'])
+                plan.rates[i] = (material, wave)
+                plan.flex[i] = lambda phase, m=material_angle, w=wave_angle, s=shape: (m(phase), w(phase), *s)
+                continue
+            if 'axis_xyz' not in port:
+                continue
+            if 'orbital_rpm' not in port:
+                spin(i, port['rpm'], port['pivot_xyz'], port['axis_xyz'])
+                continue
+            spin_rate, orbit_rate = port['rpm']/ref, port['orbital_rpm']/ref
+            angle((i, 'spin'), spin_rate)
+            angle((i, 'orbit'), orbit_rate)
+            plan.poses[i] = _KernelPose(dict(kind='orbital3d', spin_rate=spin_rate,
+                spin_offset=plan.coordinate_offsets[i, 'spin'],
+                orbit_rate=orbit_rate, orbit_offset=plan.coordinate_offsets[i, 'orbit'],
+                axis=port['axis_xyz'], center=port['center_xyz'], pivot=port['pivot_xyz']))
+            plan.rates[i] = (spin_rate, orbit_rate)
+        if plan.flex and primary:
+            plan.message = 'Prescribed strain-wave motion in the placed stage frames; no elastic analysis.'
+        return plan
     for i, p in enumerate(parts):
         if 'rpm' in p.port:
             global_axis = f in ('planetary', 'cycloidal', 'harmonic', 'wolfrom')
@@ -294,6 +390,37 @@ def build_plan(d, previous=None, phase=0):
             if p.port.get('member') == 'planet':
                 orbit(i, rates['planet']/ref, rates['carrier']/ref, p.center)
                 plan.rates[i] = (rates['planet']/ref, rates['carrier']/ref)
+    elif f == 'planetary' and v.get('variant') == 'mixed':
+        # Mixed trains: rigid members spin about their absolute world pivot
+        # from the port; satellites orbit their stage axis (the plan's
+        # origin_xy) while spinning about their own absolute axis. Both
+        # coordinate rates keep their previous-phase offsets.
+        stages = {row['stage']: row
+                  for row in d.analysis['kinematics']['stage_results']}
+        for i, p in enumerate(parts):
+            port = p.port
+            if 'rpm' not in port:
+                continue
+            stage_origin = tuple(stages[port['stage']]['origin_xy'])
+            if 'orbital_rpm' in port:
+                spin_rate = port['rpm'] / ref
+                orbit_rate = port['orbital_rpm'] / ref
+                angle((i, 'spin'), spin_rate)
+                angle((i, 'orbit'), orbit_rate)
+                plan.poses[i] = _KernelPose(dict(
+                    kind='orbital', spin_rate=spin_rate,
+                    spin_offset=plan.coordinate_offsets[i, 'spin'],
+                    orbit_rate=orbit_rate,
+                    orbit_offset=plan.coordinate_offsets[i, 'orbit'],
+                    center=tuple(p.center),
+                    pivot_xy=stage_origin))
+                plan.rates[i] = (spin_rate, orbit_rate)
+            else:
+                # Coaxial members without an explicit port pivot (retainers,
+                # tie rods, pins) spin about their stage axis.
+                pivot = port.get('pivot_xy', stage_origin)
+                spin(i, port['rpm'], (*pivot, 0.))
+
     elif f == 'planetary':
         stages = d.analysis['kinematics']['stage_results']
         for i, p in enumerate(parts):

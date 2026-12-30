@@ -11,9 +11,10 @@ import app_paths
 COMMANDS = {
     'new': 'New project', 'open': 'Open project…', 'save': 'Save',
     'save-as': 'Save As…', 'undo': 'Undo', 'redo': 'Redo', 'export': 'Export',
-    'close': 'Close', 'settings': 'Settings', 'view-fit': 'Fit model',
-    'view-iso': 'Isometric view', 'view-front': 'Front', 'view-back': 'Back',
-    'view-left': 'Left', 'view-right': 'Right', 'view-top': 'Top', 'view-bottom': 'Bottom',
+    'close': 'Close project', 'settings': 'Settings', 'view-fit': 'Fit model',
+    'view-iso': 'Isometric view', 'view-front': 'Front view', 'view-back': 'Rear view',
+    'view-left': 'Left view', 'view-right': 'Right view',
+    'view-top': 'Top view', 'view-bottom': 'Bottom view',
 }
 DEFAULTS = {
     'new': ['<Control>n'], 'open': ['<Control>o'], 'save': ['<Control>s'],
@@ -184,6 +185,9 @@ class Controller:
             button = getattr(self.app, attr, None)
             if button:
                 button.set_tooltip_text(COMMANDS[command]+'\n'+(label(self.config['bindings'][command]) or 'Not assigned'))
+        cube = getattr(self.app, 'navigation_cube', None)
+        if cube is not None:
+            cube.refresh_shortcuts()
         for listener in tuple(self.listeners):
             listener()
 

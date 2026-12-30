@@ -408,6 +408,23 @@ class NativeGuiChecksTests(unittest.TestCase):
 
 
 class BundleIntegrityTests(unittest.TestCase):
+    def test_built_manifest_allows_updates_for_registered_installation(self):
+        from update_install import detect_installation
+
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary).resolve()
+            executable = bundle/'RatioLab.exe'
+            executable.write_bytes(b'fixture')
+            (bundle/'RatioLab-MCP.exe').write_bytes(b'companion')
+            with patch.object(builder, 'host_system', return_value='windows'), \
+                    patch.object(builder, 'architecture', return_value='x86_64'):
+                builder.write_manifest(bundle, pyinstaller_version='fixture')
+            installation = detect_installation(
+                system='win32', machine='x86_64', executable=executable, frozen=True,
+                registry_reader=lambda: str(bundle))
+            self.assertTrue(installation.can_install, installation.explanation)
+            self.assertEqual(installation.kind, 'windows-setup')
+
     def test_native_bundle_requires_all_plain_fusion_addin_sources(self):
         with tempfile.TemporaryDirectory() as temporary:
             bundle = Path(temporary)/'RatioLab'

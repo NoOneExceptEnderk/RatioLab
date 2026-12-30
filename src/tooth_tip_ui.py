@@ -18,6 +18,7 @@ class Request:
     component_name: str = None
     scene: object = None
     visible_indices: tuple = None
+    stage_part: int = None
 
 
 def prepare_detail(request, current):
@@ -27,6 +28,8 @@ def prepare_detail(request, current):
     with control_scope(check):
         check()
         options=dict(base_scene=request.scene,visible_indices=request.visible_indices)
+        if request.stage_part is not None:
+            return prepare_component(request.design, request.stage_part, **options)
         if request.component_name is not None:
             index=next(i for i,p in enumerate(request.design.parts) if p.name==request.component_name)
             return prepare_component(request.design,index,**options)
@@ -160,7 +163,19 @@ class Controller:
         self.waiting = True
         self.reset_camera.set_sensitive(self.has_current_target())
         self.worker.submit(Request(app.design,self.field,self.document_identity,self.component_name,
-                                   app.canvas.scene,self.visible_indices()))
+                                   app.canvas.scene,self.visible_indices(),self.stage_part()))
+
+    def stage_part(self):
+        a = self.app
+        if not self.field or not a.design.stages:
+            return None
+        role = member_for_field(a.family, a.field_values.get('variant'), self.field)
+        if not role:
+            return None
+        index = a.stage_ui.active
+        name = f'S{index+1}_{role.title()}' + ('_1' if role == 'planet' else '')
+        return next((i for i in a.design.analysis['stage_chain']['stages'][index]['part_indices']
+                     if a.design.parts[i].name == name), None)
 
     def has_current_target(self):
         # A focus-out commit can start a refresh during a Reset mouse press.
@@ -168,14 +183,17 @@ class Controller:
         app=self.app
         detail=app.canvas.tooth_detail
         if detail is None or app.design is None or self.field is None:return False
-        try:index=component_index(app.design,self.field)
+        try:
+            index=self.stage_part()
+            if index is None:index=component_index(app.design,self.field)
         except (ValueError,StopIteration):return False
         return app.design.parts[index].name==detail.part_name
 
     def visible_indices(self):
         canvas=self.app.canvas
         return tuple(p.source_index for p in canvas.scene.parts
-                     if canvas.isolated_indices is None or p.source_index in canvas.isolated_indices)
+                     if (canvas.isolated_indices is None or p.source_index in canvas.isolated_indices)
+                     and (canvas.stage_focus is None or p.source_index in canvas.stage_focus))
 
     def completed(self, request, detail, error):
         app = self.app

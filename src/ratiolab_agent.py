@@ -19,7 +19,10 @@ from threading import Event, RLock
 from time import monotonic
 import uuid
 
-from geometry import FAMILIES, VARIANTS, DOUBLE_STYLES, HARMONIC_OUTPUTS, INTEGER, get_specs, generate, validate, is_double
+from geometry import (FAMILIES, VARIANTS, DOUBLE_STYLES, HARMONIC_OUTPUTS, INTEGER,
+                      get_specs, generate, validate, is_double, numeric_parameter_keys)
+from parameter_errors import ParameterError
+from precise_numbers import PreciseFloat, SOURCE_KEY, valid_sources
 from project_document import Document
 
 CONFIG_FORMAT = 'solidcraft-riduttori/1'
@@ -100,19 +103,17 @@ def _family(value):
     return value
 
 
-def _spec_keys(family):
-    keys = set()
-    for variant in VARIANTS.get(family, {None: None}):
-        styles = ('joined', 'separated') if is_double(family, variant) else (None,)
-        for style in styles:
-            keys.update(field[0] for field in get_specs(family, variant, style))
-    return keys
-
-
-def _option_fields(family):
+def _option_fields(family, variant=None, values=None):
     import catalog
     import hardware_catalog
     import kinematics
+    if family == 'planetary' and variant == 'mixed':
+        # Mixed multistage exposes only its stage schema; no legacy option groups.
+        from mixed_train import options as mixed_options
+        fields = {'variant': dict(type='string', enum=list(VARIANTS[family]))}
+        for key, (label, option_choices, default) in mixed_options().items():
+            fields[key] = dict(type='string', enum=list(option_choices), label=label)
+        return fields
     fields = dict(
         bearing_mode=dict(type='string', enum=list(catalog.MODES)),
         bearing=dict(type='string', enum=list(catalog.BEARINGS)),
@@ -130,7 +131,7 @@ def _option_fields(family):
         fields[profile_key(port)] = dict(type='string', enum=list(PROFILES))
     if family in VARIANTS:
         fields['variant'] = dict(type='string', enum=list(VARIANTS[family]))
-    if family == 'double' or any(is_double(family, variant) for variant in VARIANTS.get(family, {})):
+    if family == 'double' or any(is_double(family, other) for other in VARIANTS.get(family, {})):
         fields['double_style'] = dict(type='string', enum=list(DOUBLE_STYLES))
     if kinematics.options(family):
         fields['io_scheme'] = dict(type='string', enum=list(kinematics.options(family)))
@@ -149,19 +150,32 @@ def _option_fields(family):
         from differential_wrist import OUTPUT_INTERFACES,CARRIER_STYLES,RATIO_MODES,CONFIGURATIONS
         for key,choices in (('output_interface',OUTPUT_INTERFACES),('carrier_style',CARRIER_STYLES),('ratio_mode',RATIO_MODES),('configuration',CONFIGURATIONS)):
             fields[key]=dict(type='string',enum=list(choices))
+    import construction_presets
+    presets = construction_presets.choices(family, variant, values)
+    if presets:
+        fields['construction_preset'] = dict(type='string', enum=list(presets))
     return fields
 
 
 def checked_parameters(family, parameters):
     _family(family)
     parameters = _object(parameters, 'parameters')
-    numeric, options = _spec_keys(family), _option_fields(family)
-    extra = sorted(parameters.keys()-numeric-options.keys())
+    variant = parameters.get('variant')
+    numeric = numeric_parameter_keys(family, variant)
+    options = _option_fields(family, variant, parameters)
+    extra = sorted(parameters.keys()-numeric-options.keys()-{SOURCE_KEY})
     if extra:
         raise AgentError('invalid_parameters', 'Unknown parameter keys.', keys=extra)
     for key, value in parameters.items():
-        if key in numeric:
-            _number(value, key, -1e12, 1e12)
+        if key == SOURCE_KEY:
+            if not valid_sources(value) or any(source not in parameters or source not in numeric
+                                               and options.get(source, {}).get('type') != 'number'
+                                               for source in value):
+                raise AgentError('invalid_parameters', 'Invalid precise numeric source map.')
+        elif key in numeric:
+            _number(float(value) if isinstance(value, PreciseFloat) else value, key, -1e12, 1e12)
+        elif key == 'construction_preset':
+            continue  # Geometry validation also identifies the conflicting assembly field.
         else:
             field = options[key]
             expected = {'string': str, 'boolean': bool}.get(field['type'])
@@ -173,6 +187,8 @@ def checked_parameters(family, parameters):
                 _number(value, key, field.get('minimum', -float('inf')), field.get('maximum', float('inf')))
     try:
         return validate(family, deepcopy(parameters))
+    except ParameterError as error:
+        raise AgentError('invalid_parameters', str(error), diagnostic=error.record()) from error
     except (ValueError, TypeError, OverflowError) as error:
         raise AgentError('invalid_parameters', str(error)) from error
 
@@ -323,7 +339,6 @@ class AgentService:
                         formats=['step', 'stl', 'svg', 'dxf', 'profiles', 'package'],
                         component_indices='1-based source indices; always tied to a project revision')
         _family(family)
-        options = _option_fields(family)
         supplied = deepcopy(_object(parameters if parameters is not None else {}, 'parameters'))
         for key, value in [('variant', variant), ('double_style', double_style)]:
             if value is not None:
@@ -331,6 +346,8 @@ class AgentService:
                     raise AgentError('invalid_arguments', 'Conflicting '+key+' discovery arguments.')
                 supplied[key] = value
         values = checked_parameters(family, supplied)
+        options = _option_fields(family, values.get('variant'), values)
+        mixed = family == 'planetary' and values.get('variant') == 'mixed'
         specs = get_specs(family, values.get('variant'), values.get('double_style'))
         if family=='differential':
             from differential_wrist import labelled_specs
@@ -356,11 +373,14 @@ class AgentService:
         return dict(family=family, label=FAMILIES[family], defaults=values, named_presets=presets,
                     fields=[dict(name=k, label=label, type='integer' if k in INTEGER else 'number',
                     default=values.get(k, default), nominal_default=default, minimum=low, maximum=high, step=step) for k,label,default,low,high,step in specs],
-                    options=options, variants=VARIANTS.get(family, {}), io_schemes=kinematics.options(family),
-                    bearings={k:v.data() for k,v in catalog.BEARINGS.items()},
-                    bearing_catalog_supported=family in catalog.SUPPORTED,
-                    hardware_catalog_supported=family in hardware_catalog.SUPPORTED,
-                    derived_parameters='The generator recomputes bearing-linked bores/widths, nominal fits, printed-shaft seats, dependent teeth and I/O rates. Returned canonical parameters are authoritative; compare them after every change.',
+                    options=options, variants=VARIANTS.get(family, {}),
+                    io_schemes={} if mixed else kinematics.options(family),
+                    bearings={} if mixed else {k:v.data() for k,v in catalog.BEARINGS.items()},
+                    bearing_catalog_supported=not mixed and family in catalog.SUPPORTED,
+                    hardware_catalog_supported=not mixed and family in hardware_catalog.SUPPORTED,
+                    derived_parameters=('The generator resolves the active stages and their I/O rates.' if mixed else
+                                        'The generator recomputes bearing-linked bores/widths, nominal fits, printed-shaft seats, dependent teeth and I/O rates.')
+                                       + ' Returned canonical parameters are authoritative; compare them after every change.',
                     limitations=LIMITATIONS, **(dict(parameter_conditions=dict(
                         flange_fields='flange_radius, bolt_count and bolt_diameter apply only to output_interface=flange',
                         output_extension='Wrist solid/hollow output extension beyond carrier outer face; classic uses shaft_extension for both side outputs beyond each outer carrier interface',
@@ -408,15 +428,34 @@ class AgentService:
         budget = self._budget(cancel)
         with self.lock:
             project = self._get(handle, revision)
-            values = dict(project.design.values)
-            values.update(_object(parameters if parameters is not None else {}, 'parameters'))
             source=project.design
             family = source.family
             requested=source.quality if quality is None else quality
-        if not parameters:
+        patch = _object(parameters if parameters is not None else {}, 'parameters')
+        if not patch:
             from geometry_quality import with_quality
             design=with_quality(source,requested)
-        else:design = self._generate(family, values, budget, requested)
+        else:
+            values = dict(source.values)
+            sources = values.pop(SOURCE_KEY, {})
+            old_variant = values.get('variant')
+            variant = patch.get('variant', old_variant)
+            if variant != old_variant:
+                options = _option_fields(family, variant)
+                known = numeric_parameter_keys(family, variant) | options.keys()
+                values = {key: value for key, value in values.items() if key in known}
+                if ('construction_preset' in values and
+                        values['construction_preset'] not in options['construction_preset']['enum']):
+                    values.pop('construction_preset')
+            new_sources = patch.get(SOURCE_KEY, {})
+            if not valid_sources(new_sources):
+                raise AgentError('invalid_parameters', 'Invalid precise numeric source map.')
+            sources = {key: value for key, value in sources.items() if key in values and key not in patch}
+            sources.update(new_sources)
+            values.update((key, value) for key, value in patch.items() if key != SOURCE_KEY)
+            if sources:
+                values[SOURCE_KEY] = sources
+            design = self._generate(family, values, budget, requested)
         design.component_sheets = deepcopy(source.component_sheets)
         with self.lock:
             project = self._get(handle, revision)
@@ -551,12 +590,17 @@ class AgentService:
         budget.check()
         return dict(handle=handle, revision=revision, bom=result, limitations=LIMITATIONS)
 
-    def export(self, handle, revision, path, kind='package', components=None, cancel=None):
+    def export(self, handle, revision, path, kind='package', components=None, cancel=None, *, phase_marks='none'):
         design, budget = self._snapshot(handle, revision, cancel)
         original = design
         design = self._selection(design, components, revision)
         if kind not in ('step','stl','svg','dxf','profiles','package'):
             raise AgentError('invalid_arguments', 'Unknown export kind.')
+        from phase_markers import PhaseMarkError, step_options
+        try:
+            options = step_options(kind, phase_marks)
+        except PhaseMarkError as error:
+            raise AgentError('invalid_arguments', str(error)) from error
         import bom
         import cad_export
         import profile_export
@@ -575,7 +619,11 @@ class AgentService:
         with directory(target) as staging:
             budget.check()
             if kind in ('step','package'):
-                cad_export.write_files(design, staging); budget.check()
+                try:
+                    cad_export.write_files(design, staging, **options)
+                except PhaseMarkError as error:
+                    raise AgentError('invalid_geometry', str(error)) from error
+                budget.check()
             if kind in ('stl','package'):
                 stl_export.export(design, staging/'model'); budget.check()
             if kind in ('svg','dxf','profiles','package'):

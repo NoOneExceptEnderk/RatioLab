@@ -9,6 +9,20 @@ import theme_preferences as themes
 
 
 class ThemePreferenceTests(unittest.TestCase):
+    def test_matte_driver_follows_the_accent_but_survives_matching_backgrounds(self):
+        def finish(accent, background):
+            colors = dict(themes.palette('dark'), accent=accent)
+            view = dict(themes.viewport('dark'), background=themes.rgb(background))
+            matrix = themes.finish_matrix(colors, view)
+            mint = (.12, .87, .82)
+            return tuple(sum(a*b for a, b in zip(row, mint)) for row in matrix)
+        self.assertEqual(finish('#78e1d3', '#0c1014'), (.12, .87, .82))
+        red, green, blue = finish('#3584e4', '#101216')
+        self.assertGreater(blue, green)
+        self.assertGreater(green, red)
+        for background in ('#101216', '#f7f9fa'):
+            self.assertGreater(themes.contrast(themes.hex_color(finish(background, background)), background), 3)
+
     def test_defaults_preserve_original_palettes_and_do_not_alias_preferences(self):
         for mode in themes.MODES:
             self.assertEqual(themes.palette(mode), themes.BASE_PALETTES[mode])

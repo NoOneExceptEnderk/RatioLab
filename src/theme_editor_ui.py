@@ -4,7 +4,7 @@
 import json
 from math import cos, sin, pi
 from pathlib import Path
-from gi.repository import Gtk, Gdk
+from gi.repository import Gtk, Gdk, GLib
 import theme_preferences as themes
 import workspace_ui
 from ui_language import translate
@@ -223,6 +223,18 @@ class ThemeEditor:
         page.append(actions)
         self.file_dialog, self.file_page = chooser, page
         self.panel.stack.add_named(page, 'theme-file')
+        # Mapping a Save chooser starts GTK's asynchronous folder restore.
+        # Skip that work if Settings closes before the page's first frame:
+        # cancelling it during teardown can leave a parentless error dialog.
+        if save:
+            chooser.set_visible(False)
+            # The page owns this callback. Capturing it would keep a cancelled
+            # page alive forever if it never receives its first frame.
+            def reveal(widget, _clock):
+                if self.active and self.file_page is widget:
+                    self.file_dialog.set_visible(True)
+                return GLib.SOURCE_REMOVE
+            page.add_tick_callback(reveal)
         self.panel.stack.set_visible_child(page)
 
     def accept_file(self, save):
@@ -252,7 +264,10 @@ class ThemeEditor:
         # survives the Settings window. Cancel it before retiring the parent.
         for window in Gtk.Window.list_toplevels():
             if window.get_transient_for() is self.panel.dialog:
-                window.close()
+                if isinstance(window, Gtk.Dialog):
+                    window.response(Gtk.ResponseType.CANCEL)
+                else:
+                    window.close()
         self.retire_file_dialog()
 
     def draw_sample(self, preset, cr, width, height):

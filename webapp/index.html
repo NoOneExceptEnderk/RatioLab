@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#1d2229">
+  <meta name="theme-color" content="#0c1014">
   <title>RatioLab web app — Gear and reducer generator in your browser</title>
   <meta name="description" content="Create parametric gears and reducers in your browser. Set dimensions, inspect 3D motion and download STEP/STL models or JSON projects with free, open-source RatioLab.">
   <link rel="canonical" href="https://ratiolab.dev/app/">
@@ -13,18 +13,31 @@
   <meta property="og:url" content="https://ratiolab.dev/app/">
   <meta property="og:title" content="RatioLab web app — Gear and reducer generator in your browser">
   <meta property="og:description" content="Create parametric gears and reducers in your browser. Set dimensions, inspect 3D motion and download STEP/STL models or JSON projects with free, open-source RatioLab.">
-  <meta property="og:image" content="https://ratiolab.dev/assets/workspace.png?v=96fc1f7944f70424">
-  <meta property="og:image:alt" content="RatioLab desktop workspace showing a two-stage planetary reducer, motion inputs and outputs, and a 3D preview.">
+  <meta property="og:image" content="https://ratiolab.dev/assets/workspace.png?v=06f31547477df5ab">
+  <meta property="og:image:alt" content="RatioLab desktop: parallel shaft reducer with a 20-tooth pinion, a 60-tooth wheel and an output speed of −500 rpm.">
   <meta name="twitter:title" content="RatioLab web app — Gear and reducer generator in your browser">
   <meta name="twitter:description" content="Create parametric gears and reducers in your browser. Set dimensions, inspect 3D motion and download STEP/STL models or JSON projects with free, open-source RatioLab.">
-  <meta name="twitter:image" content="https://ratiolab.dev/assets/workspace.png?v=96fc1f7944f70424">
-  <meta name="twitter:image:alt" content="RatioLab desktop workspace showing a two-stage planetary reducer, motion inputs and outputs, and a 3D preview.">
-  <meta property="og:image:width" content="1221">
-  <meta property="og:image:height" content="657">
+  <meta name="twitter:image" content="https://ratiolab.dev/assets/workspace.png?v=06f31547477df5ab">
+  <meta name="twitter:image:alt" content="RatioLab desktop: parallel shaft reducer with a 20-tooth pinion, a 60-tooth wheel and an output speed of −500 rpm.">
+  <meta property="og:image:width" content="1470">
+  <meta property="og:image:height" content="920">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="branding/ratiolab-icon.png"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="tools.css">
 </head>
 <body>
+  <svg id="workspace-grid" aria-hidden="true" focusable="false">
+    <defs>
+      <filter id="catalog-finish" color-interpolation-filters="sRGB">
+        <feColorMatrix id="catalog-matrix" type="matrix"/>
+      </filter>
+      <radialGradient id="grid-wave" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1">
+        <stop stop-color="var(--view-grid)"/>
+        <stop stop-color="color-mix(in srgb,var(--view-grid),var(--accent) 34%)" stop-opacity=".53"/>
+        <stop offset="1" stop-color="var(--view-grid)" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <g></g>
+  </svg>
   <a class="skip-link" href="#parameters">Skip to parameters</a>
   <header class="app-header" id="workspace-header">
     <div class="header-left"><div class="brand"><img src="branding/ratiolab-icon.png" alt=""><span>RatioLab</span></div><details class="popover project-menu"><summary aria-label="File">File</summary><nav class="popover-body file-menu" aria-label="Document" role="menu"><button role="menuitem" id="new-document" title="New project · Ctrl+N">New project<kbd data-keyshortcut="new" aria-hidden="true" data-no-i18n></kbd></button><button role="menuitem" id="open-document" title="Open project · Ctrl+O">Open project…<kbd data-keyshortcut="open" aria-hidden="true" data-no-i18n></kbd></button><button role="menuitem" id="recent-documents">Recent projects…</button><button role="menuitem" id="recover-document" hidden>Review recovery</button><hr><button role="menuitem" id="save-document" disabled title="Save project · Ctrl+S">Save<kbd data-keyshortcut="save" aria-hidden="true" data-no-i18n></kbd></button><button role="menuitem" id="save-as-document" disabled>Save As…<kbd data-keyshortcut="save-as" aria-hidden="true" data-no-i18n></kbd></button><hr><button role="menuitem" id="reset-family" class="flat" disabled>Reset defaults</button><button role="menuitem" id="undo-reset" hidden>Undo reset</button></nav></details><div class="project-heading"><div id="document-name" class="document-name">Untitled</div><div id="document-state" class="muted">Untitled · not saved</div></div></div>
@@ -43,7 +56,6 @@
       <div id="parameters" class="parameter-fields parameter-scroll" role="tabpanel" aria-labelledby="tab-dimensions" tabindex="0">
         <details id="motion-preview-options" class="motion-details" hidden>
           <summary>Motion details</summary>
-          <div class="motion-preview-playback"><label for="playback-speed">Playback</label><select id="playback-speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
           <p id="motion-summary" class="muted">Choose a model to see its motion.</p>
         </details>
       </div>
@@ -56,6 +68,21 @@
         <div class="stage" id="stage">
           <svg id="viewport-grid" class="viewport-guide" aria-hidden="true"></svg>
           <canvas id="model-canvas" tabindex="0" aria-label="3D model. Left drag to orbit, right drag to pan, scroll to zoom, press F to fit."></canvas>
+          <button id="stage-toggle" title="Manage stages" aria-label="Manage stages" aria-haspopup="dialog" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17V7h14v10M12 7V4"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><circle cx="12" cy="5" r="2"/></svg>
+          </button>
+          <svg id="stage-orbit" aria-hidden="true" hidden><circle r="1" vector-effect="non-scaling-stroke"/><path id="stage-ticks"/><circle id="stage-mark" r="15" hidden/></svg>
+          <output id="stage-live" hidden></output>
+          <button id="stage-handle" hidden title="Drag around the input shaft · Esc to cancel" aria-label="Stage angle around the input shaft · press Enter to apply"></button>
+          <svg id="mixed-guide" class="viewport-guide" aria-hidden="true" hidden>
+            <circle id="mixed-orbit" vector-effect="non-scaling-stroke"/>
+            <circle id="mixed-preview" vector-effect="non-scaling-stroke"/>
+            <path id="mixed-radius"/>
+          </svg>
+          <button type="button" id="mixed-handle" aria-label="Move driven gear" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/></svg>
+            <span hidden></span>
+          </button>
           <svg id="viewport-measurements" class="viewport-guide measurement-overlay" aria-hidden="true" hidden>
             <line hidden/><g hidden><circle r="5"/><text x="9" y="-9">A</text></g><g hidden><circle r="5"/><text x="9" y="-9">B</text></g>
           </svg>
@@ -104,6 +131,10 @@
               <label class="check-control"><input id="show-housing" type="checkbox"> Housing</label>
               <label class="check-control"><input id="section-view" type="checkbox"> Section</label>
             </div>
+            <div class="display-filters">
+              <label class="check-control"><input id="phase-dimples" type="checkbox" checked> Phase dimples</label>
+              <label class="check-control"><input id="phase-lines" type="checkbox" checked> Phase lines</label>
+            </div>
             <div class="explosion-control">
               <label for="explosion">Explode</label>
               <input id="explosion" type="range" min="0" max="1" step="0.01" value="0" title="Preview only · nominal export coordinates">
@@ -134,13 +165,45 @@
           <input id="motion-rpm" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" title="Precise input speed. Press Enter or leave the field to apply; decimal points and commas are accepted." disabled>
           <button id="rpm-plus" class="flat" title="Change input speed by +1 rpm" disabled>+1</button>
           <span class="muted">rpm</span>
-          <input id="rpm-slider" type="range" min="0" max="11.51293546492023" step="0.01" value="0" aria-label="Input speed, progressive scale" disabled>
+          <div class="rpm-track">
+            <button type="button" id="rpm-direction" title="Reverse input rotation" aria-label="Reverse input rotation" aria-pressed="false" disabled>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M4.06 12A8 8 0 1 0 12 5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+                <path d="M13 1 6 5l7 4Z"/><circle cx="12" cy="13" r="2"/>
+              </svg>
+            </button>
+            <span class="muted" aria-hidden="true">0</span>
+            <input id="rpm-slider" type="range" min="0" max="1000" step="any" value="0" aria-label="Input speed slider, 0 to 1,000 rpm" title="Use the slider from 0 to 1,000 rpm. Type up to 100,000 rpm in the speed field." disabled>
+            <span class="muted" aria-hidden="true">1000</span>
+          </div>
         </div>
+        <div class="field-error" hidden><span id="error-input_rpm"></span><button type="button" id="rpm-correction" class="field-limit-action" aria-describedby="error-input_rpm" hidden>Fix</button></div>
       </div>
     </section>
   </main>
   <footer class="app-footer"><div id="status-line" class="status-line" role="status" aria-live="polite"><span id="status-text">Starting engine…</span><button id="cancel-generation" class="flat" hidden>Cancel</button></div><button id="last-export" class="flat" hidden>Last export</button><span id="component-count">0 components</span></footer>
   <input id="project-file" type="file" accept=".json,application/json" hidden>
+  <dialog id="stage-manager" aria-labelledby="stage-title">
+    <header class="dialog-header"><h2 id="stage-title">Manage stages</h2><button id="stage-close" aria-label="Close dialog">×</button></header>
+    <div class="stage-content">
+      <div id="stage-totals"></div>
+      <div id="stage-numbers"></div>
+      <div class="stage-actions"><button id="stage-add">Add stage</button><button id="stage-replace">Replace stage</button><button id="stage-arrange">Arrange stages</button><button id="stage-remove">Remove stage</button></div>
+      <div class="stage-entry"><label for="stage-angle">Angle (°)</label>
+        <input type="text" inputmode="decimal" id="stage-angle" title="Stage angle around the input shaft · press Enter to apply">
+        <button id="stage-apply">Apply angle</button>
+      </div>
+      <div class="stage-actions"><label class="check-control"><input type="checkbox" id="stage-snap"> Snap rotation</label><div id="stage-presets"></div></div>
+      <div class="stage-entry"><label for="stage-increment">Increment (°)</label><input type="text" id="stage-increment" inputmode="decimal"><button id="stage-set">Apply</button></div>
+      <small>Hold Shift to rotate freely. Press Esc to cancel a drag.</small>
+      <div class="stage-actions"><strong>Show in detail</strong>
+        <label class="check-control"><input type="checkbox" id="stage-previous" checked> Previous stage</label>
+        <label class="check-control"><input type="checkbox" id="stage-next" checked> Next stage</label>
+      </div>
+      <div id="stage-hint" role="status"></div>
+    </div>
+    <footer class="dialog-actions"><button class="primary" id="stage-detail">Edit selected stage</button><button id="stage-assembly">Assembly view</button></footer>
+  </dialog>
   <dialog id="app-dialog" aria-labelledby="dialog-title"><div class="dialog-header"><h2 id="dialog-title"></h2><button id="dialog-close" aria-label="Close dialog">×</button></div><div id="dialog-body"></div><div id="dialog-actions" class="dialog-actions"></div></dialog>
   <dialog id="settings-dialog" class="settings-panel" aria-labelledby="settings-title">
     <header class="settings-heading"><h2 id="settings-title">Settings</h2><button id="settings-close" class="flat" aria-label="Close dialog">×</button></header>

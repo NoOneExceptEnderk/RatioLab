@@ -35,7 +35,7 @@ def catalog(root=ROOT):
                          template=mcp.configuration(key, launch))
                for key, (name, filename, guide) in mcp.CLIENTS.items()}
     return dict(themes=dict(presets=theme.PRESETS, interface_roles=theme.INTERFACE_ROLES,
-                           view_roles=theme.VIEW_ROLES, palettes=palettes),
+                           view_roles=theme.VIEW_ROLES, palettes=palettes, matte=theme.MATTE_FINISHES),
                 mouse=dict(profiles=mouse.PROFILES, summaries=mouse.SUMMARIES),
                 keyboard=dict(commands=values['COMMANDS'], presets=values['PRESETS'],
                               bindings={key: dict(values['DEFAULTS'], **value)

@@ -10,19 +10,26 @@ from time import monotonic
 import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, GLib, Gio
+from language_ui import accessible_label
 from geometry import generate, INTEGER, VARIANTS
 from project_document import equivalent
 from ratio_display import ratio_parts
 from workspace_tools import actions, details, heading, model_text
-from combination_search import (FAMILIES, COUNT_KEYS, Settings, exceeds_quick_limit, matches, nominal_bounds,
-                                nominal_diameter, parse_grid, search, variables)
-from quick_combination_search import (RADIAL, TEETH, available_variants, bearing_modes, fixed_connection,
-                                      parse_ratio, quick_search, QuickResult, size_text, stage_count, variant_teeth)
+from combination_search import (FAMILIES, COUNT_KEYS, SIZE_KEYS, Settings, exceeds_limit, fixed_roller_size, matches,
+                                locked_values, nominal_bounds, nominal_diameter, parse_grid, search, suggested_range, variables)
+from quick_combination_search import (RADIAL, TEETH, available_variants,
+                                      dimension_changes, parse_ratio, quick_search, QuickResult, size_text,
+                                      variant_teeth)
+from search_assembly import compatible_variants, fixed_assembly, panel_fields, panel_options
 from gui_workflow import choice_dropdown, bind_numeric_entry, numeric_value, numeric_snapshot_text, set_numeric_value
 
 
 def label(text):
     return Gtk.Label(label=text, xalign=0, wrap=True, selectable=False, max_width_chars=32)
+
+
+def change_text(value):
+    return format(value, '.10g') if type(value) in (int, float) else ('—' if value is None else str(value))
 
 
 class Controller:
@@ -37,6 +44,7 @@ class Controller:
         self.design_key = None
         self.window = None
         self.alive = True
+        self.populating = False
         self.page = 0
         self.form_key = None
         self.title = 'Find combinations'
@@ -49,6 +57,12 @@ class Controller:
     def key(self, design):
         return (design.family, deepcopy(design.values)) if design else None
 
+    def form_identity(self, design):
+        if design is None:
+            return None
+        return (design.family, design.values.get('variant'), design.values.get('double_style'),
+                fixed_roller_size(design.family, design.values))
+
     def changed(self, snapshot):
         if self.snapshot is not None and not equivalent(snapshot, self.snapshot):
             self.invalidate('Model changed · search results are out of date')
@@ -58,7 +72,7 @@ class Controller:
             self.invalidate('Geometry changed · run a new search')
         if not self.window or not hasattr(self, 'axes') or getattr(self, 'populating', False):
             return
-        key = (design.family, design.values.get('variant'), design.values.get('double_style')) if design else None
+        key = self.form_identity(design)
         if design is not None and key != self.form_key:
             self.populate()
             message = ('Model changed · review the quick search settings' if self.quick else
@@ -71,8 +85,16 @@ class Controller:
             self.context.set_text(model_text(None))
         else:
             self.update_context(design)
+            values = design.values
+            if not self.quick and design.family in FAMILIES:
+                try:
+                    values = fixed_assembly(design.family, values, self.advanced_variant, panel_options(self.option_rows))
+                except ValueError as error:
+                    self.unavailable = str(error)
             for name, (locked, custom, _) in self.axes.items():
-                value = design.values[name]
+                if name not in values:
+                    continue
+                value = values[name]
                 self.axes[name] = (locked, custom, value)
                 low, high = self.axis_controls[name]['bounds']
                 self.axis_controls[name]['current'].set_text(f'Current: {value:g} · allowed {low:g}–{high:g}')
@@ -86,7 +108,13 @@ class Controller:
         if ratio is not None:
             context += '\nRatio (input/output): ' + ''.join(ratio_parts(ratio, 10))
         self.context.set_text(context)
-        self.context.set_tooltip_text(f'{design.family} / {values.get("variant", "standard")} · I/O {values.get("io_scheme", "fixed")}' + (f' / stage 2 {values["io_scheme2"]}' if 'io_scheme2' in values else ''))
+        variant = values.get('variant', 'standard')
+        scheme = values.get('io_scheme', 'fixed')
+        if 'io_scheme2' in values:
+            tip = f'Model: {design.family} / {variant} · I/O {scheme} / stage 2 {values["io_scheme2"]}'
+        else:
+            tip = f'Model: {design.family} / {variant} · I/O {scheme}'
+        self.context.set_tooltip_text(tip)
 
     def invalidate(self, message='Results out of date · run a new search'):
         if self.quick_timer:
@@ -118,13 +146,17 @@ class Controller:
             self.window = None
 
     def open(self, quick=None):
+        if reason := self.app.sync_search_available():
+            self.app.status_text(reason)
+            return
         if self.window:
             self.window.present()
             if quick is not None:
                 self.set_mode(quick)
                 self.focus_target()
             return
-        self.quick = bool(quick)
+        requested_mode = bool(quick)
+        self.quick = requested_mode
         self.preview = None
         self.preview_watch = None
         win = self.app.tools.panel('search')
@@ -162,8 +194,10 @@ class Controller:
         setup.append(self.envelope_summary)
         envelope = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.envelope = details(setup, 'Overall size limits (mm)', envelope)
+        self.diameter_row = self.add_field(envelope, 'diameter', 'Maximum diameter (mm)', '')
         for key in ('x', 'y', 'z'):
             self.add_field(envelope, key, f'Maximum {key.upper()} (mm)', '1000')
+            self.fields[key].set_tooltip_text('Use ∞ for an unrestricted axis.')
         envelope.append(label('All components, including hidden supports and housing; world XYZ in the export pose. Sampled preview/STL surfaces, not a motion sweep. Analytic STEP circles may extend slightly beyond these bounds.'))
         setup.append(label('2. Parameters to explore'))
         setup.append(label('Choose Vary, then set From, To and Step. Counts start near the current model; other dimensions stay fixed.'))
@@ -249,9 +283,12 @@ class Controller:
         self.save_button.set_sensitive(False)
         buttons.append(self.save_button)
         def close(*_):
-            self.quick_draft = (self.construction_key, {k: e.get_text() for k, e in self.quick_fields.items()},
-                                {k: self.choice(k) for k in self.quick_choices},
-                                self.construction_details.get_expanded())
+            self.quick_draft = dict(key=self.construction_key, quick=self.quick, variant=self.advanced_variant,
+                choices=dict(self.construction_draft), filters=dict(self.filter_draft),
+                fields={k: e.get_text() for k, e in self.quick_fields.items()},
+                compact=self.compact.get_active(), expanded=self.construction_details.get_expanded(),
+                last_easy=dict(self.last_easy), assembly_dirty=self.assembly_dirty,
+                size_overrides=set(self.size_overrides), edited_limits=set(self.edited_limits))
             self.draft = dict(identity=self.app.document.token[0], key=self.form_key,
                 fields={key: numeric_snapshot_text(entry) for key, entry in self.fields.items()},
                 direction=self.direction.get_selected(), ranking=self.ranking.get_selected(),
@@ -269,6 +306,26 @@ class Controller:
         self.report_details = details(box, 'Full search report', report_scroll)
         self.report_details.set_visible(False)
         self.populate()
+        saved = getattr(self, 'quick_draft', None)
+        if saved and saved['key'] == self.construction_key:
+            self.quick = saved['quick']
+            self.advanced_variant = saved['variant']
+            self.construction_draft = saved['choices'].copy()
+            self.filter_draft = saved['filters'].copy()
+            self.last_easy = saved['last_easy'].copy()
+            self.assembly_dirty = saved['assembly_dirty']
+            self.size_overrides = saved['size_overrides'].copy()
+            self.edited_limits = saved['edited_limits'].copy()
+            self.rebuild_construction(self.app.design)
+            self.populate(keep=True)
+            self.populating = True
+            try:
+                for key, value in saved['fields'].items():
+                    self.quick_fields[key].set_text(value)
+                self.construction_details.set_expanded(saved['expanded'])
+                self.compact.set_active(saved['compact'])
+            finally:
+                self.populating = False
         draft = getattr(self, 'draft', None)
         if draft and draft['identity'] == self.app.document.token[0] and draft['key'] == self.form_key:
             self.populating = True
@@ -292,21 +349,7 @@ class Controller:
         from workspace_tools import status_actions
         status_row,self.status_badge=status_actions(self.status,run_actions)
         win.pin(self.quick_outcome, status_row, buttons, self.progress)
-        draft = getattr(self, 'quick_draft', None)
-        if draft and draft[0] == self.construction_key:
-            _, fields, choices, expanded = draft
-            self.populating = True
-            try:
-                for key, value in fields.items():
-                    self.quick_fields[key].set_text(value)
-                for key, value in choices.items():
-                    if key in self.quick_choices and value in self.quick_choices[key][0]:
-                        keys, control = self.quick_choices[key]
-                        control.set_selected(keys.index(value))
-                self.construction_details.set_expanded(expanded)
-            finally:
-                self.populating = False
-        self.set_mode(self.quick)
+        self.set_mode(requested_mode)
         win.present()
         self.focus_target()
         self.app.language.refresh()
@@ -320,7 +363,29 @@ class Controller:
 
     def set_mode(self, quick):
         if quick != self.quick:
+            design = self.app.design
+            row = self.list.get_selected_row()
+            turning_advanced = not quick and design and design.family in FAMILIES
+            if turning_advanced:
+                variants = compatible_variants(design.family, design.values, self.selected_variants(design.family, design.values),
+                                               panel_options(self.option_rows))
+                if not variants:
+                    self.quick_error.set_text('No variant supports the selected construction.')
+                    self.quick_error.set_visible(True)
+                    return
+                picked = row.proposal.values if row else {}
+                preferred = picked.get('variant', self.advanced_variant)
+                self.advanced_variant = preferred if preferred in variants else variants[0]
+                if picked and not self.assembly_dirty:
+                    for field in panel_fields(design.family, design.values, [self.advanced_variant], picked, advanced=True):
+                        if field['key'] not in self.connection_keys:
+                            self.construction_draft[field['key']] = field['value']
             self.quick = quick
+            if design and design.family in FAMILIES:
+                self.rebuild_construction(design)
+                if turning_advanced:
+                    self.populate(keep=True)
+                    self.transfer_easy()
             self.invalidate('Search settings changed · run a new search')
         self.quick_box.set_visible(quick)
         self.setup.set_visible(not quick)
@@ -332,6 +397,42 @@ class Controller:
         self.apply_button.set_label('Apply proposal' if quick else 'Apply selected')
         self.update_step_view()
         self.update_domain()
+
+    def transfer_easy(self):
+        # Update only shared inputs edited in Easy since the last handoff.
+        # Advanced-only limits, explicit grids and budgets keep their drafts.
+        current = {k: entry.get_text() for k, entry in self.quick_fields.items()}
+        current['compact'] = self.compact.get_active()
+        previous = self.last_easy
+        self.populating = True
+        try:
+            if previous.get('target') != current['target']:
+                try:
+                    ratio, direction = parse_ratio(current['target'])
+                    parts = current['target'].strip().replace('−', '-').split(':')
+                    if len(parts) == 1 or float(parts[1].replace(',', '.')) == 1:
+                        self.fields['target'].set_text(parts[0].strip().lstrip('+-'))
+                    else:
+                        set_numeric_value(self.fields['target'], ratio)
+                    self.direction.set_selected(('either', 'same', 'opposite').index(direction))
+                except ValueError:
+                    self.fields['target'].set_text(current['target'])
+            for key in ('diameter', 'x', 'y'):
+                if (self.quick_rows[key].get_visible() and previous.get(key) != current[key]):
+                    self.fields[key].set_text(current[key] if current[key].strip() else ('∞' if key in ('x', 'y') else ''))
+            if not previous:
+                for key in ('x', 'y', 'z'):
+                    if not self.quick_rows.get(key) or not self.quick_rows[key].get_visible():
+                        if key not in self.edited_limits and numeric_snapshot_text(self.fields[key]) in ('1000', '1000.0'):
+                            self.fields[key].set_text('∞')
+            if previous.get('compact') != current['compact']:
+                self.ranking.set_selected(int(current['compact']))
+                for key in SIZE_KEYS:
+                    if key in self.axes and key not in self.size_overrides:
+                        (self.axis_controls[key]['vary'] if current['compact'] else self.axes[key][0]).set_active(True)
+            self.last_easy = current
+        finally:
+            self.populating = False
 
     def install_quick(self, box):
         self.quick_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
@@ -345,21 +446,33 @@ class Controller:
             row.append(caption)
             entry = Gtk.Entry(width_chars=8, max_width_chars=10, max_length=64)
             entry.set_placeholder_text('e.g. 5:1' if key == 'target' else 'Optional')
-            entry.update_property([Gtk.AccessibleProperty.LABEL], [title])
+            accessible_label(self.app, entry, title)
             entry.connect('changed', lambda *_: self.request_changed())
             entry.connect('activate', lambda *_: self.start() if self.run_button.get_sensitive() else None)
             row.append(entry)
             self.quick_box.append(row)
             self.quick_rows[key] = row
             self.quick_fields[key] = entry
+        self.compact = Gtk.CheckButton(label='Vary dimensions for a smaller envelope', active=True)
+        self.compact.connect('toggled', lambda *_: self.request_changed())
+        self.quick_box.append(self.compact)
+        self.io_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.append(self.io_box)
         self.construction_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.construction_details = details(self.quick_box, 'Construction', self.construction_box)
+        self.construction_details = details(box, 'Construction', self.construction_box)
         self.quick_error = label('')
         self.quick_error.add_css_class('error')
         self.quick_box.append(self.quick_error)
         self.quick_choices = {}
+        self.filter_draft = {}
+        self.advanced_variant = None
         self.construction_draft = {}
         self.construction_key = None
+        self.last_easy = {}
+        self.assembly_dirty = False
+        self.axis_drafts = {}
+        self.size_overrides = set()
+        self.edited_limits = set()
         self.mode_button = Gtk.Button(css_classes=['flat'], halign=Gtk.Align.START)
         def switch(*_):
             self.set_mode(not self.quick)
@@ -373,7 +486,7 @@ class Controller:
         box.append(caption)
         keys = tuple(choices)
         control = choice_dropdown(list(choices.values()))
-        control.update_property([Gtk.AccessibleProperty.LABEL], [title])
+        accessible_label(self.app, control, title)
         control.set_selected(keys.index(selected) if selected in choices else 0)
         box.append(control)
         self.quick_choices[key] = keys, control
@@ -388,103 +501,122 @@ class Controller:
     def sync_construction(self, design):
         base = design.values if design else {}
         family = design.family if design else None
-        key = family, self.app.document.token[0], tuple(base.get(k) for k in (
-            'variant', 'io_scheme', 'io_scheme2', 'bearing_mode', 'bearing',
-            'input_shaft_profile', 'output_shaft_profile', 'eccentric_design'))
+        key = family, self.app.document.token[0], base.get('variant'), tuple(sorted(
+            (k, v) for k, v in base.items() if isinstance(v, (str, bool))))
         if key == self.construction_key:
             return
         changed_family = self.construction_key is None or key[:2] != self.construction_key[:2]
-        changed_variant = self.construction_key is not None and key[2][0] != self.construction_key[2][0]
+        changed_variant = self.construction_key is not None and key[2] != self.construction_key[2]
         self.construction_key = key
+        if changed_family:
+            self.last_easy = {}
+            self.axis_drafts.clear()
+            self.size_overrides.clear()
+        self.construction_draft = {}
+        self.filter_draft = {}
+        self.assembly_dirty = False
+        self.advanced_variant = base.get('variant')
+        was_populating = self.populating
+        self.populating = True
+        try:
+            self.rebuild_construction(design)
+            if changed_family:
+                self.compact.set_active(True)
+                for entry in self.quick_fields.values():
+                    entry.set_text('')
+            if family in FAMILIES and (changed_family or changed_variant):
+                self.quick_fields['target'].set_text(str(abs(design.analysis['signed_ratio'])))
+        finally:
+            self.populating = was_populating
+
+    def rebuild_construction(self, design):
+        was_populating = self.populating
         self.populating = True
         try:
             while (child := self.construction_box.get_first_child()):
                 self.construction_box.remove(child)
             self.quick_choices.clear()
-            self.construction_draft.clear()
+            family = design.family if design else None
             available = family in FAMILIES
+            self.compact.set_visible(available)
             for name, row in self.quick_rows.items():
                 row.set_visible(name == 'target' or available and ((name == 'diameter') == (family in RADIAL)))
-                if changed_family:
-                    self.quick_fields[name].set_text('')
+            self.diameter_row.set_visible(family in RADIAL)
             self.construction_details.set_visible(available)
+            self.io_box.set_visible(available)
             if available:
-                ratio = abs(design.analysis['signed_ratio'])
-                if changed_family or changed_variant:
-                    self.quick_fields['target'].set_text(format(ratio, '.15g'))
-                self.variant_choices(family, base)
-                self.connection_choices(family, base)
+                self.variant_choices(family, design.values)
+                self.connection_choices(family, design.values)
         finally:
-            self.populating = False
+            self.populating = was_populating
 
     def variant_choices(self, family, base):
         box = self.construction_box
         self.construction_options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         def changed(*_):
+            if self.populating:
+                return
+            if self.quick:
+                self.filter_draft.update({k: self.choice(k) for k in ('variant','teeth') if k in self.quick_choices})
+            else:
+                self.advanced_variant = self.choice('fixed_variant')
             self.connection_choices(family, base)
+            if not self.quick:
+                self.populate(keep=True)
             self.request_changed()
             self.app.language.refresh()
         variants = available_variants(family, base['variant'])
-        if family in ('parallel', 'planetary'):
-            stages = {stage_count(family, variant) for variant in variants}
-            self.add_choice(box, 'stages', 'Number of stages',
-                            {None: 'Automatic', **{n: str(n) for n in sorted(stages)}},
-                            stage_count(family, base['variant']), changed)
+        if not self.quick:
+            self.add_choice(box, 'fixed_variant', 'Construction variant', variants, self.advanced_variant, changed)
+            box.append(self.construction_options)
+            return
         if family in ('planetary', 'parallel', 'internal', 'wolfrom'):
             self.add_choice(box, 'teeth', 'Tooth type', {None: 'Automatic', **TEETH},
-                            variant_teeth(family, base['variant']), changed)
+                            self.filter_draft.get('teeth', variant_teeth(family, base['variant'])), changed)
         elif family == 'cycloidal':
             self.add_choice(box, 'variant', 'Cycloidal discs', {None: 'Automatic', **variants},
-                            base['variant'], changed)
+                            self.filter_draft.get('variant', base['variant']), changed)
         elif len(variants) > 1:
             self.add_choice(box, 'variant', 'Tooth type', {None: 'Automatic', **variants},
-                            base['variant'], changed)
+                            self.filter_draft.get('variant', base['variant']), changed)
         box.append(self.construction_options)
 
     def selected_variants(self, family, base):
         return tuple(variant for variant in available_variants(family, base['variant'])
                      if self.choice('variant') in (None, variant)
-                     and self.choice('stages') in (None, stage_count(family, variant))
                      and self.choice('teeth') in (None, variant_teeth(family, variant)))
 
     def connection_choices(self, family, base):
-        from catalog import BEARINGS, MODES
-        from shaft_connections import PORT_LABELS, PROFILES, profile_key, targets
+        variants = self.selected_variants(family, base) if self.quick else [self.advanced_variant]
         box = self.construction_options
-        variants = self.selected_variants(family, base)
-        candidates = [dict(base, variant=v) for v in variants]
-        keys = ('bearing_mode', 'bearing', 'input_shaft_profile', 'output_shaft_profile')
-        self.construction_draft.update({k: self.choice(k) for k in keys if k in self.quick_choices})
-        previous = {k: self.construction_draft.get(k, base.get(k)) for k in keys}
-        while (child := box.get_first_child()):
-            box.remove(child)
-        for key in keys:
+        for parent in (box, self.io_box):
+            while (child := parent.get_first_child()):
+                parent.remove(child)
+        for key in getattr(self, 'dynamic_keys', ()):
             self.quick_choices.pop(key, None)
-        if not variants:
-            return
-        modes = {k: title for k, title in MODES.items()
-                 if any(k in bearing_modes(family, values) for values in candidates)}
-        mode = previous['bearing_mode'] if previous['bearing_mode'] in modes else 'manual'
-        if len(modes) > 1:
-            def mode_changed(*_):
+        self.connection_keys = {'io_scheme', 'io_scheme2', 'input_shaft_profile', 'output_shaft_profile'}
+        self.option_rows = panel_fields(family, base, variants, self.construction_draft, advanced=not self.quick)
+        self.dynamic_keys = [row['key'] for row in self.option_rows]
+        for row in self.option_rows:
+            key = row['key']
+            def select(*_, name=key):
+                self.construction_draft[name] = self.choice(name)
+                if self.populating:
+                    return
+                if name not in self.connection_keys:
+                    self.assembly_dirty = True
                 self.connection_choices(family, base)
+                if not self.quick:
+                    self.populate(keep=True)
                 self.request_changed()
                 self.app.language.refresh()
-            self.add_choice(box, 'bearing_mode', 'Catalog ball bearings', modes, mode, mode_changed)
-            if mode != 'manual':
-                self.add_choice(box, 'bearing', 'NSK bearing',
-                                {code: b.label for code, b in BEARINGS.items()}, previous['bearing'],
-                                lambda *_: self.request_changed())
+            parent = self.io_box if key in ('io_scheme', 'io_scheme2') else box
+            self.add_choice(parent, key, row['label'], dict(row['choices']), row['value'], select)
+            self.quick_choices[key][1].set_sensitive(len(row['choices']) > 1)
+        if self.quick:
+            box.append(label('Additional components are selected automatically.'))
         elif base.get('eccentric_design') == 'fdm_bolted':
             box.append(label('Fixed bearings · NSK 6804'))
-        for port in ('input', 'output'):
-            key = profile_key(port)
-            if any(port in targets(family, values) for values in candidates):
-                self.add_choice(box, key, PORT_LABELS[port], PROFILES, previous[key],
-                                lambda *_: self.request_changed())
-            else:
-                box.append(label(PORT_LABELS[port]))
-                box.append(label(fixed_connection(family, base, port)))
 
     def read_quick(self):
         target, direction = parse_ratio(self.quick_fields['target'].get_text())
@@ -508,9 +640,12 @@ class Controller:
             limits[key] = number
         settings = Settings(target=target, direction=direction,
                             max_xyz=(limits.get('x', float_info.max), limits.get('y', float_info.max), float_info.max),
+                            ranking='compact' if self.compact.get_active() else 'ratio',
                             max_candidates=80, max_seconds=15, max_results=12)
-        options = {k: self.choice(k) for k in ('bearing_mode', 'bearing', 'input_shaft_profile',
-                                               'output_shaft_profile') if k in self.quick_choices}
+        options = panel_options(self.option_rows)
+        variants = compatible_variants(design.family, design.values, variants, options)
+        if not variants:
+            raise ValueError('No variant supports the selected construction.')
         return settings, variants, options, limits.get('diameter')
 
     def sync_preview_visibility(self):
@@ -570,6 +705,7 @@ class Controller:
             view = Preview3D()
             view.set_size_request(1, 1)
             view.show_support = True
+            view.phase_marks = self.app.canvas.phase_marks
             view.set_theme(self.app.canvas.theme, self.app.canvas.palette)
             view.set_design(design)
             self.preview = view
@@ -597,7 +733,10 @@ class Controller:
     def add_field(self, parent, key, title, value):
         row = Gtk.Box(spacing=6)
         row.append(label(title))
-        entry = self.numeric_entry(value)
+        entry = self.numeric_entry(value or 0)
+        if value == '':
+            entry.set_text('')
+            entry.set_placeholder_text('Optional')
         row.append(entry)
         parent.append(row)
         error = label('')
@@ -606,7 +745,12 @@ class Controller:
         parent.append(error)
         self.fields[key] = entry
         self.field_errors[key] = error
-        entry.connect('changed', lambda *_: self.request_changed())
+        def edited(*_):
+            if key in ('x', 'y', 'z') and not self.populating and not self.quick:
+                self.edited_limits.add(key)
+            self.request_changed()
+        entry.connect('changed', edited)
+        return row
 
     def request_changed(self):
         if getattr(self, 'populating', False):
@@ -626,13 +770,19 @@ class Controller:
         self.quick_timer = 0
         return False
 
-    def populate(self):
+    def populate(self, keep=False):
         if not self.window:
             return
         self.invalidate('Choose a ratio to compare proposals' if self.quick else
                         'Choose ranges, then Search to compare proposals')
         self.setup.set_expanded(True)
         self.populating = True
+        if keep:
+            self.axis_drafts.update({k: (row[0].get_active(), self.axis_controls[k]['mode'].get_selected(),
+                [numeric_snapshot_text(e) for e in self.axis_controls[k]['inputs']], row[1].get_text())
+                for k, row in self.axes.items()})
+        else:
+            self.axis_drafts.clear()
         while (child := self.axes_box.get_first_child()):
             self.axes_box.remove(child)
         self.axes = {}
@@ -641,7 +791,9 @@ class Controller:
         app = self.app
         app.project_changed()
         valid = app.refresh()
-        self.form_key = (app.family, app.design.values.get('variant'), app.design.values.get('double_style')) if valid else None
+        self.form_key = self.form_identity(app.design) if valid else None
+        self.sync_construction(app.design if valid else None)
+        self.populating = True
         self.unavailable = None
         if not valid:
             self.unavailable = 'Invalid current configuration. Complete the model numeric fields first.'
@@ -649,13 +801,20 @@ class Controller:
             self.unavailable = 'Ratio search requires a single fixed input/output ratio. Select a supported reducer assembly.'
         else:
             values = app.design.values
+            if not self.quick:
+                try:
+                    values = fixed_assembly(app.family, values, self.advanced_variant, panel_options(self.option_rows))
+                except ValueError as error:
+                    self.unavailable = str(error)
+            self.axis_values = values
             self.update_context(app.design)
             specs = variables(app.family, values)
             specs.sort(key=lambda spec: spec[0] not in COUNT_KEYS[app.family] or spec[0] == 'planets')
             more = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
             more_expander = Gtk.Expander(label='More dimensions')
             more_expander.set_child(more)
-            for key, title, _, lo, hi, step in specs:
+            for spec in specs:
+                key, title, _, lo, hi, _ = spec
                 if values.get('io_scheme') == 'reverse':
                     title = {'Input pinion teeth': 'Pinion teeth', 'Driven wheel teeth': 'Wheel teeth'}.get(title, title)
                 self.titles[key] = title
@@ -680,10 +839,7 @@ class Controller:
                 controls.append(mode)
                 ranges = Gtk.Box(spacing=4, homogeneous=True)
                 controls.append(ranges)
-                low, high, stride = value, value, step
-                if key in INTEGER:
-                    low, high = max(lo, value-4), min(hi, value+4)
-                    stride = 2 if app.family == 'harmonic' and key == 'teeth' else 1
+                low, high, stride = suggested_range(spec, value)
                 inputs = []
                 for caption, initial in (('From', low), ('To', high), ('Step', stride)):
                     column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -708,6 +864,8 @@ class Controller:
                                                inputs=inputs, custom=custom, hint=hint, error=error, current=current,
                                                controls=controls, vary=vary)
                 def toggle(*_, k=key):
+                    if not self.populating and not self.quick and k in SIZE_KEYS:
+                        self.size_overrides.add(k)
                     self.update_axis_view(k)
                     self.request_changed()
                 locked.connect('toggled', toggle)
@@ -718,13 +876,38 @@ class Controller:
                         self.axis_controls[k]['mode'].set_selected(1)
                         self.request_changed()
                 custom.connect('changed', custom_changed)
+                if key in self.axis_drafts:
+                    lock_value, grid_mode, texts, text = self.axis_drafts[key]
+                    (locked if lock_value else vary).set_active(True)
+                    mode.set_selected(grid_mode)
+                    custom.set_text(text)
+                    for entry, draft_text in zip(inputs, texts):
+                        entry.set_text(draft_text)
+                elif keep and not self.quick and key in SIZE_KEYS and self.last_easy.get('compact'):
+                    vary.set_active(True)
                 self.update_axis_view(key)
+            self.vary_sizes_button = Gtk.Button(label='Vary size parameters')
+            self.vary_sizes_button.connect('clicked', lambda *_: self.vary_sizes(more_expander))
+            self.axes_box.append(self.vary_sizes_button)
             self.axes_box.append(more_expander)
             ratio = app.design.analysis['signed_ratio']
-            set_numeric_value(self.fields['target'], abs(ratio))
+            if not keep:
+                set_numeric_value(self.fields['target'], abs(ratio))
         self.populating = False
         self.sync_construction(app.design if valid else None)
         self.update_domain()
+
+    def vary_sizes(self, expander):
+        self.populating = True
+        try:
+            for key in SIZE_KEYS:
+                if key in self.axis_controls:
+                    self.axis_controls[key]['vary'].set_active(True)
+            self.ranking.set_selected(1)
+            expander.set_expanded(True)
+        finally:
+            self.populating = False
+        self.request_changed()
 
     def update_axis_view(self, key):
         c = self.axis_controls[key]
@@ -817,17 +1000,23 @@ class Controller:
         return {key: self.read_axis(key) for key, (locked, _, _) in self.axes.items() if not locked.get_active()}
 
     def read_settings(self):
-        titles = dict(target='Desired ratio', tolerance='Allowed error', x='Maximum X', y='Maximum Y', z='Maximum Z', budget='Maximum candidates', seconds='Time limit', contact='Minimum usable contact ratio')
+        titles = dict(target='Desired ratio', diameter='Maximum diameter', tolerance='Allowed error', x='Maximum X', y='Maximum Y', z='Maximum Z', budget='Maximum candidates', seconds='Time limit', contact='Minimum usable contact ratio')
         limits = dict(target=(0, float('inf')), tolerance=(0, 100), x=(0, float('inf')), y=(0, float('inf')), z=(0, float('inf')), budget=(1, 1000000), seconds=(0, 3600), contact=(0, float('inf')))
         values, errors = {}, []
         for key, entry in self.fields.items():
             message = ''
             try:
+                if (key == 'diameter' and (not entry.get_text().strip() or self.app.family not in RADIAL)
+                        or key in ('x', 'y', 'z') and entry.get_text().strip() == '∞'):
+                    values[key] = None if key == 'diameter' else float_info.max
+                    self.field_errors[key].set_visible(False)
+                    entry.remove_css_class('error')
+                    continue
                 value = numeric_value(entry)
                 if not isfinite(value):
                     raise ValueError('Enter a finite number.')
-                low, high = limits[key]
-                if value < low or value > high or (key in ('target', 'x', 'y', 'z', 'seconds') and value == 0) or (key == 'tolerance' and value == 100):
+                low, high = limits.get(key, (0, float('inf')))
+                if value < low or value > high or (key in ('target', 'x', 'y', 'z', 'diameter', 'seconds') and value == 0) or (key == 'tolerance' and value == 100):
                     raise ValueError({'target': 'Enter a ratio greater than zero.', 'tolerance': 'Use 0 to less than 100%.', 'budget': 'Use 1–1,000,000 candidates.', 'seconds': 'Use more than 0, up to 3,600 seconds.'}.get(key, 'Enter a positive size in mm.'))
                 if key == 'budget' and value != int(value):
                     raise ValueError('Use a whole number of candidates.')
@@ -843,7 +1032,7 @@ class Controller:
                 entry.remove_css_class('error')
         if errors:
             self.setup.set_expanded(True)
-            if any(self.field_errors[k].get_visible() for k in ('x', 'y', 'z')):
+            if any(self.field_errors[k].get_visible() for k in ('diameter', 'x', 'y', 'z')):
                 self.envelope.set_expanded(True)
             if any(self.field_errors[k].get_visible() for k in ('budget', 'seconds', 'contact')):
                 self.advanced.set_expanded(True)
@@ -851,7 +1040,7 @@ class Controller:
         ranking = ('ratio', 'compact', 'contact')[self.ranking.get_selected()]
         if (ranking == 'contact' or values['contact'] > 0) and self.app.family not in ('parallel', 'internal', 'planetary'):
             raise ValueError('Usable profile contact comparison requires cylindrical parallel, internal or planetary meshes.')
-        settings = Settings(target=values['target'], tolerance_percent=values['tolerance'], direction=('either', 'same', 'opposite')[self.direction.get_selected()], max_xyz=tuple(values[k] for k in ('x', 'y', 'z')), max_candidates=int(values['budget']), max_seconds=values['seconds'], ranking=ranking, min_profile_contact=values['contact'])
+        settings = Settings(target=values['target'], tolerance_percent=values['tolerance'], direction=('either', 'same', 'opposite')[self.direction.get_selected()], max_xyz=tuple(values[k] for k in ('x', 'y', 'z')), max_candidates=int(values['budget']), max_seconds=values['seconds'], ranking=ranking, min_profile_contact=values['contact'], max_diameter=values['diameter'])
         settings.validate()
         return settings
 
@@ -869,7 +1058,7 @@ class Controller:
         if app.family not in FAMILIES:
             self.invalidate('Ratio search requires a single fixed input/output ratio. Select a supported reducer assembly.')
             return
-        key = (app.family, app.design.values.get('variant'), app.design.values.get('double_style'))
+        key = self.form_identity(app.design)
         if key != self.form_key:
             self.populate()
             self.status.set_text('Family or variant changed · grids reset; review them before Search')
@@ -884,6 +1073,7 @@ class Controller:
                 settings = settings or self.read_settings()
                 settings.validate()
                 axes = self.read_axes() if axes is None else deepcopy(axes)
+                fixed = fixed_assembly(app.family, app.design.values, self.advanced_variant, panel_options(self.option_rows))
         except ValueError as error:
             self.invalidate('Invalid search request: '+str(error))
             return
@@ -908,9 +1098,9 @@ class Controller:
             try:
                 if quick:
                     result = quick_search(family, base, variants, options, settings, diameter, event, progress,
-                                          quality=quality)
+                                          quality=quality, auto_components=True)
                 else:
-                    result = search(family, base, axes, settings, event, progress, quality=quality)
+                    result = search(family, base, axes, settings, event, progress, quality=quality, fixed_base=fixed)
                 result.revision = revision
                 error = None
             except Exception as exc:
@@ -958,7 +1148,11 @@ class Controller:
         outcome = 'Complete finite search' if result.complete else 'PARTIAL search'
         if result.reason == 'cancelled':
             outcome = 'Search cancelled'
-        message = f'{outcome}\n{result.visited}/{result.total} candidates · {len(result.proposals)} retained proposals'
+        message = f'{outcome}\n{result.covered}/{result.total} candidates · {len(result.proposals)} retained proposals'
+        if result.pruned:
+            message += '\n' + f'{result.pruned} excluded by ratio · {result.generated} geometry trials'
+        if result.exclusions.get('planet phasing'):
+            message += '\n' + f"{result.exclusions['planet phasing']} excluded by planet spacing"
         if result.reason and result.reason != 'cancelled':
             message += '\n' + result.reason
         if not result.proposals:
@@ -974,7 +1168,7 @@ class Controller:
                     message += '\nGenerated candidates exceeded the size limit.'
                 if result.geometry_errors:
                     message += '\n' + next(iter(result.geometry_errors))
-                if result.complete and not result.total:
+                if result.complete and result.pruned == result.total:
                     message += '\nNo tooth counts in the automatic ranges matched the ratio and construction.'
             message += f'\nAutomatic ranges · ±{result.settings.tolerance_percent:g}% ratio'
             if not result.complete and result.reason != 'cancelled':
@@ -984,7 +1178,7 @@ class Controller:
         self.summary.set_text(message)
         if self.window:
             self.status.set_text(message)
-            self.progress.set_fraction(result.visited/result.total if result.total else float(result.complete))
+            self.progress.set_fraction(result.covered/result.total if result.total else float(result.complete))
             self.update_domain()
             self.cancel_button.set_sensitive(False)
             self.save_button.set_sensitive(True)
@@ -1046,17 +1240,35 @@ class Controller:
                 counts = [f'{specs[k]} {proposal.values[k]}' for k in COUNT_KEYS[self.app.family]
                           if k in specs]
                 content.append(label(' · '.join(counts)))
-                if proposal.values.get('bearing_mode', 'manual') != 'manual':
-                    content.append(label(f"NSK {proposal.values['bearing']}"))
+                for title, old, new in dimension_changes(self.app.family, proposal):
+                    line = Gtk.Box(spacing=4)
+                    line.append(label(title))
+                    line.append(label(f'{old:.6g} → {new:.6g}' if old is not None else f'{new:.6g}'))
+                    content.append(line)
             else:
                 content.append(label(f'Overall XYZ: {" × ".join(f"{v:.6g}" for v in proposal.xyz)} mm'))
                 content.append(label(quality))
                 if proposal.changes:
                     content.append(label('Current → Proposed'))
                     for key,(old,new) in proposal.changes.items():
-                        line=Gtk.Box(spacing=4);line.append(label(self.titles.get(key,key)+':'));line.append(label(f'{old:.10g} → {new:.10g}'));content.append(line)
+                        field = next((f for f in self.option_rows if f['key'] == key), {})
+                        choices = dict(field.get('choices', ()))
+                        line = Gtk.Box(spacing=4)
+                        line.append(label(field.get('label', self.titles.get(key, key))))
+                        for text in (choices.get(old, change_text(old)), '→', choices.get(new, change_text(new))):
+                            line.append(label(text))
+                        content.append(line)
                 else:
                     content.append(label('Current parameters (no change)'))
+            if 'components' in proposal.comparison:
+                parts = proposal.comparison['components']
+                for title, quantity in parts:
+                    component = Gtk.Box(spacing=4)
+                    component.append(label(f'{quantity} ×'))
+                    component.append(label(title))
+                    content.append(component)
+                if not parts:
+                    content.append(label('No additional hardware'))
             row.set_child(content)
             signed_ratio = ''.join(ratio_parts(proposal.ratio, 12))
             row.set_tooltip_text(f'Signed input/output ratio: {signed_ratio}. Direction uses the current member axes.')
@@ -1105,12 +1317,19 @@ class Controller:
                 raise ValueError('Proposal normalization changed; run a new search.')
             settings = self.result.settings
             minimum, maximum = nominal_bounds(checked)
-            if (not matches(checked.analysis['signed_ratio'], settings)
+            if not isinstance(self.result, QuickResult):
+                axes = self.result.axes
+                fixed = self.result.fixed_base or self.result.base
+                if (locked_values(checked.values, axes) != locked_values(fixed, axes)
+                        or any(checked.values.get(k) not in grid for k, grid in axes.items())):
+                    raise ValueError('Proposal normalization changed; run a new search.')
+            if (any(exceeds_limit(b-a, limit) for a, b, limit in zip(minimum, maximum, settings.max_xyz))
+                    or not matches(checked.analysis['signed_ratio'], settings)
                     or checked.analysis['signed_ratio'] != proposal.ratio
                     or (minimum, maximum) != (proposal.minimum, proposal.maximum)):
                 raise ValueError('Proposal geometry changed; run a new search.')
-            limit = getattr(self.result, 'max_diameter', None)
-            if limit is not None and exceeds_quick_limit(nominal_diameter(checked), limit):
+            limit = getattr(self.result, 'max_diameter', settings.max_diameter)
+            if limit is not None and exceeds_limit(nominal_diameter(checked), limit):
                 raise ValueError('Fresh candidate exceeds the maximum diameter.')
             threshold = settings.min_profile_contact
             if threshold > 0:

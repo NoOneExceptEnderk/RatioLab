@@ -229,6 +229,7 @@ def prepare_import(design, output_dir, visible_roles=None):
     """Persist one STEP per component and all metadata before submitting work."""
     import bom
     import cad_export
+    from geometry_quality import project
     from solid_geometry import signature
     package_id = str(uuid.uuid4())
     target = Path(output_dir).resolve()/('fusion-'+design.family+'-'+package_id)
@@ -249,8 +250,10 @@ def prepare_import(design, output_dir, visible_roles=None):
         manifest = dict(format='ratiolab-fusion-import/1',id=package_id,family=design.family,
             name=f'RatioLab {design.family} {package_id[:8]}',units='mm',parameters=design.values,
             components=components,bom=bom.build(design),notes=list(design.notes))
+        if hasattr(design, 'export_scope'):
+            manifest['scope'] = design.export_scope
         (staging/'manifest.json').write_bytes(_json_bytes(manifest))
-        (staging/'model.config.json').write_bytes(_json_bytes(dict(format='solidcraft-riduttori/1',family=design.family,parameters=design.values)))
+        (staging/'model.config.json').write_bytes(_json_bytes(project(design)))
         bom.export(design,staging/'model')
         (staging/'README.txt').write_text('Fusion transfer: STEP solids with RatioLab parameter metadata.\n'
             'Imported solids do not recreate a native Fusion parametric timeline.\n'

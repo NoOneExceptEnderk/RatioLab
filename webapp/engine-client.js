@@ -11,6 +11,7 @@ export class EngineError extends Error {
     this.fields = Array.isArray(error.fields) ? [...error.fields] : [];
     this.remedy = error.remedy || '';
     this.limits = error.limits || {};
+    this.corrections = error.corrections || {};
     this.message = error.summary || [error.message, this.remedy].filter(Boolean).join('\n');
     this.fieldMessages = error.field_messages || {};
   }
@@ -83,7 +84,7 @@ export class EngineClient extends EventTarget {
     let snapshot;
     try { snapshot = structuredClone(payload); }
     catch (error) { return Promise.reject(error); }
-    const generates = method === 'generate' || method === 'import_project';
+    const generates = method === 'generate' || method === 'import_project' || method === 'stage_generate';
     // Superseded synchronous Python work cannot be preempted by another message.
     if (generates && this.generationPending !== null) this.cancel('A newer design superseded this operation');
     const id = ++this.sequence;

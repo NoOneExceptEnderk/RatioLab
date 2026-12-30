@@ -29,6 +29,28 @@ automated checks; tests are part of the source distribution and are excluded
 from the installed wheel and native application. GUI checks need a working
 desktop/GL context; Linux CI uses Xvfb and Mesa.
 
+For the multilingual navigation cube and metrology tests, Pango must be
+able to render Simplified Chinese and Tamil. Source runs use the host's
+fonts. The installers include Noto Sans CJK and Noto Sans Tamil from
+`packaging/fonts/`. To include those fonts for a Linux test run without
+installing them, add these lines in the [isolated shell below](#isolated-linux-gui-checks)
+after `mkdir` and before `XDG_RUNTIME_DIR=...` (from the checkout root):
+
+```sh
+ln -s "$PWD/packaging/fonts" "$ratiolab_gui_dir/fonts"
+export FONTCONFIG_FILE="$ratiolab_gui_dir/fonts.conf"
+cat > "$FONTCONFIG_FILE" <<'EOF'
+<fontconfig>
+  <include>/etc/fonts/fonts.conf</include>
+  <dir prefix="relative">fonts</dir>
+</fontconfig>
+EOF
+```
+
+For just those checks, keep the isolation and replace the final
+`python3 scripts/check-rust-engine.py --gui` with
+`env PYTHONPATH=src:tests python3 -m unittest -v test_navigation_cube_gui test_desktop_measure_gui`.
+
 Hosted macOS CI sets `GSK_RENDERER=cairo` for GTK shell composition after an
 observed GSK software-GPU compositor stall. This does not change RatioLab's
 product defaults or its `Gtk.GLArea`: the preview still has to initialize and

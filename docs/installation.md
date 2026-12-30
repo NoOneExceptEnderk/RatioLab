@@ -69,6 +69,11 @@ To remove this installation, run `uninstall.sh` in that folder.
 A [portable `.tar.gz` archive](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-linux-x86_64.tar.gz)
 contains the same runtime and `install.sh` for alternative installations.
 
+In builds with native project support, the per-user Linux desktop installer
+registers `.rtlb` files for double-click opening. An already running RatioLab
+opens the project in its current workspace. Generic JSON associations are
+unaffected. Use `--no-desktop` to skip launcher and file type registration.
+
 ## First launch and graphics
 
 Choose a gear/reducer family, adjust dimensions, then use **Save** or **Export…**.

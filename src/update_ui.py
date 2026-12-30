@@ -17,6 +17,65 @@ import update_download
 import update_install
 import update_receipt
 import release_notes
+from ui_language import catalog, translate
+
+
+_HELPER_NOT_READY = 'The update helper could not become ready; see {arg0}'
+
+
+class _Notice(str):
+    """Canonical English status with its original fields for the GTK label."""
+
+    def __new__(cls, template, **fields):
+        notice = super().__new__(cls, template.format_map(fields) if fields else template)
+        notice.template = template
+        notice.fields = fields
+        return notice
+
+    def localize(self, _app, _source, language):
+        return self.render(language)
+
+    def render(self, language):
+        if not self.fields:
+            # prepare_install already supplies this single-path diagnostic as
+            # one message. Its catalog template has one opaque trailing field.
+            if self.template.startswith(_HELPER_NOT_READY.removesuffix('{arg0}')):
+                return translate(self.template, language)
+            # Never translate individual words or lines of an unknown error.
+            return catalog()['translations'][language].get(self.template, self.template)
+        fields = {name: value.render(language) if isinstance(value, _Notice) else value
+                  for name, value in self.fields.items()}
+        return translate(self.template, language).format_map(fields)
+
+
+def _failure_detail(error):
+    text = str(error)
+    # The updater's validation errors are catalog sentences. System errors,
+    # including their filenames, and arbitrary short names stay literal.
+    if isinstance(error, str):
+        return _Notice(text)
+    if isinstance(error, (ValueError, RuntimeError, update_download.DownloadCancelled)) and ' ' in text:
+        return _Notice(text)
+    if text in ('No application accepted this address', 'Cannot identify the running RatioLab process',
+                'Update download deadline exceeded'):
+        return _Notice(text)
+    return text
+
+
+def _set_notice(label, text):
+    # Set this before notify::label, also clearing it on a retry or success.
+    label._ratiolab_label_localizer = text.localize if isinstance(text, _Notice) else None
+    label.set_text(str(text))
+
+
+def _progress_caption_changed(label, _spec):
+    # GTK displays the localized child, but reads the bar's text for accessibility
+    # on fraction changes. A text-only change also needs a fresh accessible value.
+    bar = label.get_parent()
+    text = label.get_text()
+    if bar.get_text() != text:
+        bar.set_text(text)
+    bar.update_property([Gtk.AccessibleProperty.VALUE_TEXT], [text])
 
 
 class Controller:
@@ -112,7 +171,8 @@ class Controller:
                 error=f'GitHub has limited update checks. Try again in {max(1,int(delay/60))} minutes.'
             except Exception as failure:
                 delay=updates.RETRY;kind='network'
-                error='Could not check for updates: '+str(failure)+'. You can retry with Check now.'
+                error = _Notice('Could not check for updates: {message0}. You can retry with Check now.',
+                                message0=_failure_detail(failure))
             GLib.idle_add(self._complete,serial,release,installation,delay,error,kind)
         threading.Thread(target=work,name='RatioLab-update-check',daemon=True).start()
 
@@ -145,7 +205,8 @@ class Controller:
         try:
             if self.launch(url) is False:raise OSError('No application accepted this address')
         except Exception as error:
-            error_label.set_text('Could not open this item: '+str(error)+'\nCopy this address:\n'+url)
+            _set_notice(error_label, _Notice('Could not open this item: {message0}\nCopy this address:\n{arg1}',
+                                             message0=_failure_detail(error), arg1=url))
             error_label.set_visible(True)
 
     def _hide(self,action,release=None,window=None):
@@ -175,7 +236,7 @@ class Controller:
 
     def _update_status(self):
         if self.status_label:
-            self.status_label.set_text(self.status)
+            _set_notice(self.status_label, self.status)
             self.check_button.set_sensitive(not self.inflight and not bool(updates.disabled_reason()))
             self.syncing_automatic=True
             self.automatic_button.set_active(self.automatic())
@@ -264,9 +325,16 @@ class Controller:
         while child:
             following=child.get_next_sibling();self.job_box.remove(child);child=following
         self.progress_bar=None;self.install_button=None
-        if self.job_status:self.job_box.append(Gtk.Label(label=self.job_status,xalign=0,wrap=True,wrap_mode=Pango.WrapMode.WORD_CHAR,selectable=True))
+        if self.job_status:
+            label = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=True)
+            _set_notice(label, self.job_status)
+            self.job_box.append(label)
         if self.downloading:
-            self.progress_bar=Gtk.ProgressBar(show_text=True);self.progress_bar.set_text('Downloading and verifying…')
+            self.progress_bar=Gtk.ProgressBar(show_text=True)
+            for child in self.progress_bar:
+                if isinstance(child, Gtk.Label):
+                    child.connect('notify::label', _progress_caption_changed)
+            self.progress_bar.set_text('Downloading and verifying…')
             self.job_box.append(self.progress_bar)
         if self.prepared:
             prepared=self.prepared
@@ -317,12 +385,14 @@ class Controller:
                 verified=self.download(release,self.cache,cancel=cancel,progress=progress)
                 if not cancel.is_set():prepared=self.prepare(verified,installation,directory=self.cache)
                 if cancel.is_set() and prepared:self._disarm(prepared);prepared=None
-            except Exception as failure:error=str(failure)
+            except Exception as failure:error=_failure_detail(failure)
             finally:
                 if verified:
                     try:verified.cleanup()
                     except Exception as failure:
-                        if not error:error='Could not clean the download cache: '+str(failure)
+                        if not error:
+                            error = _Notice('Could not clean the download cache: {message0}',
+                                            message0=_failure_detail(failure))
             GLib.idle_add(self._download_complete,serial,release,prepared,error)
         threading.Thread(target=work,name='RatioLab-update-download',daemon=True).start()
 
@@ -342,7 +412,7 @@ class Controller:
         self.downloading=False;self.cancel_event=None
         if error:
             if prepared:self._disarm(prepared)
-            self.job_status='Update preparation failed: '+error
+            self.job_status = _Notice('Update preparation failed: {message0}', message0=error)
         elif prepared:
             self.prepared=prepared
             self.job_status='Package verified. Preparing the installation handoff.'
@@ -357,18 +427,18 @@ class Controller:
         def poll():
             if not self._current_job(serial,release) or self.prepared is not prepared:
                 self.helper_timer=0;return False
-            try:status=prepared.status()
-            except Exception as error:status='status unavailable: '+str(error)
+            try:status=_Notice(prepared.status())
+            except Exception as error:status=_Notice('status unavailable: {arg0}', arg0=str(error))
             if status in ('ready','running'):return True
             self.helper_timer=0
             self._disarm(prepared);self.prepared=None;self.install_pending=False;self.job_serial+=1
             if status=='opened':
-                detail='Package opened. Follow the system installer to complete the update.'
-            elif status=='setup-completed':detail='Setup completed. Follow its completion instructions.'
-            else:detail='Update helper stopped: '+status+'. Choose Update now to prepare a fresh package.'
-            self.job_status=detail
-            if status not in ('opened','setup-completed'):
-                self.job_status+=' Log: '+str(prepared.log_path)+' Result: '+str(prepared.result_path)
+                self.job_status='Package opened. Follow the system installer to complete the update.'
+            elif status=='setup-completed':self.job_status='Setup completed. Follow its completion instructions.'
+            else:
+                self.job_status = _Notice(
+                    'Update helper stopped: {message0}. Choose Update now to prepare a fresh package. Log: {arg1} Result: {arg2}',
+                    message0=status, arg1=str(prepared.log_path), arg2=str(prepared.result_path))
             self._job_widgets();return False
         self.helper_timer=GLib.timeout_add(250,poll)
 
@@ -381,19 +451,19 @@ class Controller:
             self._disarm(prepared)
             if current():
                 self.prepared=None;self.install_pending=False;self.job_serial+=1
-                self.job_status='Could not start the update: '+str(error)+' Log: '+str(prepared.log_path)
+                self.job_status = _Notice('Could not start the update: {message0} Log: {arg1}',
+                                          message0=_failure_detail(error), arg1=str(prepared.log_path))
                 self._job_widgets()
         if not prepared.installation.requires_exit:
             try:prepared.launch()
             except Exception as error:fail(error);return
             self.install_pending=True;self.job_status='Opening the verified package through the system installer…'
             self._job_widgets();return
-        if not callable(getattr(self.app,'protect_document',None)) or not callable(getattr(self.app,'finish_close_project',None)):
+        if not callable(getattr(self.app,'protect_all',None)) or not callable(getattr(self.app,'finish_close_project',None)):
             fail('This window cannot safely close the current project.');return
         if getattr(self.app,'busy',False) or getattr(self.app,'project_dialog',None):
             fail('Finish the current operation before installing.');return
-        # protect_document owns widget settlement, token checks and successful
-        # Save/Discard. A cancelled/stale/failed answer never calls continuation.
+        # All documents must be approved while this exact job is still current.
         def accepted():
             if not current():return
             self.install_pending=True
@@ -417,7 +487,8 @@ class Controller:
                 self._disarm(prepared)
                 if self.alive:
                     self.prepared=None;self.install_pending=False;self.job_serial+=1
-                    self.job_status='Could not close for update: '+str(error)+' Log: '+str(prepared.log_path)
+                    self.job_status = _Notice('Could not close for update: {message0} Log: {arg1}',
+                                              message0=_failure_detail(error), arg1=str(prepared.log_path))
                     self._job_widgets()
         self.install_pending=True;self._job_widgets()
         def cancelled():
@@ -426,5 +497,5 @@ class Controller:
                 self._cancel_job()
                 self.job_status='Update cancelled. Your project is still open. Choose Update now to retry.'
                 self._job_widgets()
-        try:self.app.protect_document(accepted,cancelled=cancelled)
+        try:self.app.protect_all(accepted,cancelled=cancelled,current=current)
         except Exception as error:fail(error)

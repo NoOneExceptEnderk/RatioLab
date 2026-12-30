@@ -255,6 +255,30 @@ class InstallationTests(unittest.TestCase):
 
 
 class ImportPackageTests(unittest.TestCase):
+    def test_chain_sidecar_reopens_exact_source_and_manifest_keeps_selection(self):
+        from selected_export import subset
+        from stage_chain import generate as generate_chain, from_project
+        stages = [
+            dict(family='bevel', angle='32.00000000000000001', parameters={'input_rpm': 1200,
+                 '_decimal_inputs': {'input_rpm': '1200.00000000000000001'}}),
+            dict(family='parallel', angle='90.00000000000000001', parameters={'module': 2,
+                 '_decimal_inputs': {'module': '2.00000000000000001'}}),
+        ]
+        quality = {'preview_mm': .1, 'export_mm': .005}
+        design = generate_chain(stages, quality=quality)
+        selection = subset(design, [0, len(design.parts)-1], revision=12)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = fusion.prepare_import(selection, temporary)
+            manifest = json.loads(path.read_text(encoding='utf-8'))
+            config = json.loads((path.parent/'model.config.json').read_text(encoding='utf-8'))
+        reopened = from_project(config)
+        self.assertEqual(reopened.stages, stages)
+        self.assertEqual(reopened.quality, quality)
+        self.assertEqual([p.frame for p in reopened.parts], [p.frame for p in design.parts])
+        self.assertEqual([p.name for p in reopened.parts], [p.name for p in design.parts])
+        self.assertEqual(manifest['scope'], selection.export_scope)
+        self.assertEqual([row['index'] for row in manifest['components']], [1, len(design.parts)])
+
     def test_freeform_fusion_step_uses_closed_explicit_topology(self):
         design=generate('harmonic')
         # The deformed bearing has no analytic circles: this exercises the
@@ -294,7 +318,8 @@ class ImportPackageTests(unittest.TestCase):
                 self.assertGreater(record['expected_volume_mm3'],0)
                 shape=signature(part)
                 self.assertEqual(record['expected_bounds_mm'],[shape['min'],shape['max']])
-            self.assertTrue((first.parent/'model.config.json').is_file())
+            config = json.loads((first.parent/'model.config.json').read_text(encoding='utf-8'))
+            self.assertEqual(config, dict(format='solidcraft-riduttori/1', family='spur', parameters=design.values))
             self.assertTrue((first.parent/'model.bom.csv').is_file())
             self.assertEqual(manifest['bom']['family'],'spur')
 

@@ -15,6 +15,7 @@ import component_geometry
 import preview3d
 from geometry import generate
 from motion_controls import scale_rpm
+from ratiolab_checks import _wait_for_frame
 from project_document import equivalent
 
 
@@ -89,7 +90,10 @@ class RpmSelectionGuiTests(unittest.TestCase):
     def test_slider_keeps_isolated_selection_without_scene_or_gpu_rebuild(self):
         a=self.app;c=self.c;self.select_rows(0);c.isolate()
         scene=a.canvas.scene;previous=a.design
-        a.canvas.set_motion_playing(True);pump(.04)
+        a.canvas.set_motion_playing(True)
+        # Complete the initial scene upload before counting rate-only uploads.
+        _wait_for_frame(a.canvas, GLib.MainContext.default())
+        self.assertFalse(a.canvas.dirty)
         with patch('app.generate',wraps=module.generate) as generation, \
              patch('preview3d.build_scene',wraps=preview3d.build_scene) as builds, \
              patch.object(a.canvas.gl,'BufferData',wraps=a.canvas.gl.BufferData) as uploads:
@@ -110,7 +114,9 @@ class RpmSelectionGuiTests(unittest.TestCase):
         c.select((1,));pump(.08)
         a.canvas.set_motion_playing(True)
         a.canvas.advance_motion(a.canvas.motion_last+.125)
-        a.canvas.set_motion_playing(False);pump(.04)
+        a.canvas.set_motion_playing(False)
+        _wait_for_frame(a.canvas, GLib.MainContext.default())
+        self.assertFalse(a.canvas.dirty)
         detail=c.detail.get_text();scene=a.canvas.scene;phase=a.canvas.motion_phase
         self.assertGreater(phase,0)
         poses=[a.canvas.motion_plan.matrix(i,phase) for i in range(len(a.design.parts))]
@@ -119,7 +125,14 @@ class RpmSelectionGuiTests(unittest.TestCase):
              patch('bom.part_info',side_effect=AssertionError('rate edit rescanned BOM identity')), \
              patch.object(a.canvas,'queue_render',wraps=a.canvas.queue_render) as redraw:
             for rpm in (-3800,0,1500,-30):
-                a.motion_speed.set_value(scale_rpm(rpm))
+                if abs(rpm) > 1000:
+                    a.motion_speed_text.set_text(str(rpm))
+                    a.motion_speed_text.emit('activate')
+                else:
+                    if rpm and (rpm < 0) != a.motion_direction.get_active():
+                        a.motion_direction.emit('clicked')
+                    a.motion_speed.set_value(abs(rpm))
+                self.assertEqual(a.motion_speed.get_value(), min(abs(rpm), 1000))
                 self.assert_selected((1,))
                 self.assertEqual(c.detail.get_text(),detail)
                 self.assertEqual(a.design.values['input_rpm'],rpm)

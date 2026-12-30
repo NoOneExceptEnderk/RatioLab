@@ -198,6 +198,29 @@ def verify_bundle(bundle, *, gui=False, run=True, check_manifest=True):
     return result
 
 
+def write_manifest(bundle, *, pyinstaller_version):
+    from app_paths import APP_ID
+
+    executable, _, manifest_file = bundle_paths(bundle)
+    system = host_system()
+    manifest = dict(format='ratiolab-bundle/1', application_id=APP_ID,
+                    name='RatioLab', version=version(), system=system, arch=architecture(),
+                    release=json.loads((ROOT/'src/ratiolab_resources/version.json').read_text(encoding='utf-8')),
+                    executable=executable.relative_to(bundle).as_posix(),
+                    agent_executable=agent_executable(bundle).relative_to(bundle).as_posix(),
+                    mcp_protocols=['2026-07-28', '2025-11-25'],
+                    min_glibc=platform.libc_ver()[1] if system == 'linux' else None,
+                    built_at=datetime.now(timezone.utc).isoformat(), python_version=platform.python_version(),
+                    pyinstaller_version=pyinstaller_version, notices_complete=True,
+                    files=inventory(bundle))
+    if system == 'macos':
+        manifest['min_macos'] = minimum_macos(bundle)
+    elif system == 'windows':
+        manifest['min_windows_build'] = 22000
+    manifest_file.write_text(json.dumps(manifest, indent=2, ensure_ascii=False)+'\n', encoding='utf-8')
+    return manifest
+
+
 def build(args):
     from app_paths import prepare_native_runtime, require_gtk_version
     prepare_native_runtime()
@@ -250,22 +273,8 @@ def build(args):
                     '--distpath', str(output), '--workpath', str(work/'pyinstaller'),
                     str(ROOT/'packaging/RatioLab.spec')], cwd=ROOT, env=environment, check=True)
     bundle = output/('RatioLab.app' if sys.platform == 'darwin' else 'RatioLab')
-    executable, runtime, manifest_file = bundle_paths(bundle)
-    manifest = dict(format='ratiolab-bundle/1', application_id='local.solidcraft.reducers',
-                    name='RatioLab', version=version(), system=host_system(), arch=architecture(),
-                    release=json.loads((ROOT/'src/ratiolab_resources/version.json').read_text(encoding='utf-8')),
-                    executable=executable.relative_to(bundle).as_posix(),
-                    agent_executable=agent_executable(bundle).relative_to(bundle).as_posix(),
-                    mcp_protocols=['2026-07-28', '2025-11-25'],
-                    min_glibc=platform.libc_ver()[1] if sys.platform.startswith('linux') else None,
-                    built_at=datetime.now(timezone.utc).isoformat(), python_version=platform.python_version(),
-                    pyinstaller_version=PyInstaller.__version__, notices_complete=True,
-                    files=inventory(bundle))
-    if sys.platform == 'darwin':
-        manifest['min_macos'] = minimum_macos(bundle)
-    elif sys.platform == 'win32':
-        manifest['min_windows_build'] = 22000
-    manifest_file.write_text(json.dumps(manifest, indent=2, ensure_ascii=False)+'\n', encoding='utf-8')
+    _, _, manifest_file = bundle_paths(bundle)
+    manifest = write_manifest(bundle, pyinstaller_version=PyInstaller.__version__)
     result = verify_bundle(bundle, gui=args.gui)
     # A self-test must never mutate the installed code or runtime data.
     if inventory(bundle) != manifest['files']:

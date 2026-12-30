@@ -47,6 +47,12 @@ class ProjectGuiTests(unittest.TestCase):
         a=self.app
         if a.project_dialog:
             a.project_dialog.emit('response',Gtk.ResponseType.CANCEL)
+        a.home.hide()
+        # This fixture shares a window but not documents or recovery files.
+        for key, tab in list(a.tabs.by_id.items()):
+            if tab is not a.tabs.active:
+                tab.store.session.unlink(missing_ok=True)
+                a.tabs.drop(key)
         a.load_config_data(dict(format='solidcraft-riduttori/1',family='helical',parameters=generate('helical').values))
         a.output_dir=self.root
         self.path=self.root/(self._testMethodName+' è con spazi.json')
@@ -59,6 +65,91 @@ class ProjectGuiTests(unittest.TestCase):
         self.assertIsInstance(dialog,Gtk.Dialog)
         dialog.response(code)
         pump(.02)
+
+    def test_home_motion_reentry_and_reduced_motion(self):
+        a = self.app
+        settings = a.win.get_settings()
+        prop = 'gtk-enable-animations'
+        self.addCleanup(settings.set_property, prop, settings.get_property(prop))
+        self.addCleanup(a.home.hide)
+        settings.set_property(prop, True)
+        original = a.document.token, a.canvas.camera_state()
+        a.home_button.emit('clicked')
+        pump(.8)
+        a.home.back.emit('clicked')
+        self.assertTrue(a.home.page.get_mapped())
+        self.assertFalse(a.home.page.get_can_target())
+        a.home_button.emit('clicked')
+        pump(.8)
+        self.assertTrue(a.home.page.get_mapped())
+        self.assertTrue(a.home.page.get_can_target())
+        self.assertTrue(a.home.key_pressed(None, Gdk.KEY_Escape, 0, 0))
+        pump(.5)
+        self.assertFalse(a.home.page.get_visible())
+        self.assertTrue(a.workspace_paned.is_sensitive())
+        settings.set_property(prop, False)
+        a.home_button.emit('clicked')
+        self.assertEqual(a.home.page.get_opacity(), 1)
+        a.home.back.emit('clicked')
+        self.assertFalse(a.home.page.get_visible())
+        self.assertEqual((a.document.token, a.canvas.camera_state()), original)
+
+    def test_home_icons_do_not_require_the_desktop_icon_theme(self):
+        a = self.app
+        a.home_button.emit('clicked')
+        try:
+            pump()
+            icons = [a.home_button.get_child()]
+            icons.extend(button.get_child().get_first_child() for button in a.home.buttons.values())
+            for icon in icons:
+                self.assertIsInstance(icon, Gtk.DrawingArea)
+                self.assertTrue(icon.get_mapped())
+                self.assertEqual(icon.get_width(), icon.get_height())
+                self.assertGreaterEqual(icon.get_width(), 14)
+        finally:
+            a.home.hide()
+
+    def test_home_preserves_draft_while_opening_recent(self):
+        a = self.app
+        other = self.root/'recent-home.json'
+        atomic_json(other, a.config())
+        a.project_store.remember(other)
+        a.inputs['module'].set_text('2.75')
+        a.settle_project()
+        document, canvas, token = a.document, a.canvas, a.document.token
+        self.assertTrue(document.dirty)
+        a.home_button.emit('clicked')
+        pump()
+        self.assertTrue(a.home.page.get_mapped())
+        self.assertLess(a.home.projects[document.identity].get_height(), 180)
+        self.assertIs(a.header_brand.get_next_sibling(), a.home_button)
+        self.assertIs(a.home_button.get_next_sibling(), a.file_menu)
+        a.home.back.emit('clicked')
+        # Back plays the closing animation; hiding is not synchronous.
+        from test_interference_gui import wait_until
+        self.assertTrue(wait_until(lambda: not a.home.page.get_mapped()))
+        self.assertFalse(a.home.page.get_mapped())
+        self.assertIs(a.canvas, canvas)
+        self.assertEqual(a.document.token, token)
+        a.home_button.emit('clicked')
+        a.home.recent[other].emit('clicked')
+        self.assertIsNone(a.project_dialog)
+        self.assertEqual(a.document.path, other)
+        self.assertFalse(a.home.page.get_visible())
+        self.assertIs(a.tabs.owner(other), a.tabs.active)
+        self.assertIs(a.tabs.active.document, a.document)
+        self.assertIs(a.tabs.active.store, a.project_store)
+        self.assertIs(a.tabs.owner(self.path).document, document)
+        a.home_button.emit('clicked')
+        self.assertNotIn(other, a.home.recent)
+        a.home.projects[document.identity].emit('clicked')
+        self.assertIs(a.document, document)
+        self.assertTrue(document.dirty)
+        self.assertEqual(a.inputs['module'].get_text(), '2.75')
+        a.home_button.emit('clicked')
+        a.activate_action('new', None)
+        self.assertFalse(a.home.page.get_visible())
+        self.assertIsNone(a.document.path)
 
     def test_every_family_variant_opens_exactly_without_spontaneous_dirty_history(self):
         a=self.app
@@ -93,21 +184,27 @@ class ProjectGuiTests(unittest.TestCase):
                 a.save_project()
                 self.assertEqual(json.loads(self.path.read_text())['parameters'],values)
 
-    def test_open_current_file_save_reloads_the_saved_contents(self):
+    def test_open_current_file_keeps_draft_until_explicit_save(self):
         a=self.app;a.save_project()
         a.inputs['module'].set_text('2.75')
-        a.open_project_path(self.path);self.answer(Gtk.ResponseType.ACCEPT)
+        a.open_project_path(self.path)
+        self.assertIsNone(a.project_dialog)
+        self.assertTrue(a.document.dirty)
+        self.assertEqual(json.loads(self.path.read_text())['parameters']['module'],2)
+        a.activate_action('save',None)
         self.assertEqual(a.config()['parameters']['module'],2.75)
         self.assertEqual(json.loads(self.path.read_text())['parameters']['module'],2.75)
         self.assertFalse(a.document.dirty)
 
     def test_open_target_changed_while_prompt_open_is_revalidated(self):
         a=self.app;a.inputs['module'].set_text('2.75')
-        self.path.write_text(json.dumps(dict(format='solidcraft-riduttori/1',family='spur',parameters={})))
+        target=self.root/'queued.json'
+        target.write_text(json.dumps(dict(format='solidcraft-riduttori/1',family='spur',parameters={})))
         identity=a.document.identity
-        a.open_project_path(self.path)
-        self.path.write_text('{corrupt')
-        self.answer(Gtk.ResponseType.REJECT)
+        a.activate_action('close',None)
+        a.open_project_path(target)
+        target.write_text('{corrupt')
+        self.answer(Gtk.ResponseType.CANCEL)
         self.assertEqual(a.document.identity,identity)
         self.assertEqual(a.config()['parameters']['module'],2.75)
         self.assertTrue(a.document.dirty)
@@ -174,35 +271,41 @@ class ProjectGuiTests(unittest.TestCase):
         a.undo_project();a.inputs['module'].set_text('2.75');a.redo_project()
         self.assertEqual(a.inputs['module'].get_text(),'2.75')
 
-    def test_new_and_open_cancel_discard_save_paths(self):
+    def test_close_cancel_discard_save_paths(self):
         a=self.app
+        a.new_project()
+        a.activate_tab(a.tabs.owner(self.path).document.identity)
         a.inputs['module'].set_text('2.25')
         original=a.document.identity
-        a.new_project();self.answer(Gtk.ResponseType.CANCEL)
+        a.activate_action('close',None);self.answer(Gtk.ResponseType.CANCEL)
         self.assertEqual(a.document.identity,original)
         self.assertEqual(a.inputs['module'].get_text(),'2.25')
-        a.new_project();self.answer(Gtk.ResponseType.ACCEPT)
+        a.activate_action('close',None);self.answer(Gtk.ResponseType.ACCEPT)
         self.assertEqual(json.loads(self.path.read_text())['parameters']['module'],2.25)
         self.assertEqual(a.family,'parallel');self.assertFalse(a.document.dirty)
+        other=a.document
         a.inputs['module'].set_text('3.0')
-        a.open_project_path(self.path);self.answer(Gtk.ResponseType.REJECT)
+        a.open_project_path(self.path)
+        a.close_tab(other.identity);self.answer(Gtk.ResponseType.REJECT)
         self.assertEqual(a.family,'helical');self.assertFalse(a.document.dirty)
         self.assertEqual(a.document.path,self.path)
         self.assertIn(str(self.path),a.document_label.get_text())
 
-    def test_focused_numeric_edit_settles_before_repeated_new_cancel_and_save(self):
+    def test_focused_numeric_edit_settles_before_repeated_close_cancel_and_save(self):
         a=self.app
         for number in (2.25,2.5,2.75):
             with self.subTest(module=number):
                 a.load_config_data(dict(format='solidcraft-riduttori/1',family='helical',
                                         parameters=generate('helical').values),self.path)
+                identity=a.document.identity
+                a.new_project()
+                self.assertTrue(a.activate_tab(identity))
                 a.win.present();a.inputs['module'].grab_focus();pump(.03)
                 a.inputs['module'].set_text(str(number))
-                identity=a.document.identity
-                a.new_project();self.answer(Gtk.ResponseType.CANCEL)
+                a.activate_action('close',None);self.answer(Gtk.ResponseType.CANCEL)
                 self.assertEqual(a.document.identity,identity)
                 self.assertEqual(a.inputs['module'].get_value(),number)
-                a.new_project();self.answer(Gtk.ResponseType.ACCEPT)
+                a.activate_action('close',None);self.answer(Gtk.ResponseType.ACCEPT)
                 self.assertTrue(self.path.is_file(),
                     f'Save did not create {self.path}; status={a.status.get_text()!r}; '
                     f'token={a.document.token!r}; path={a.document.path!r}; '
@@ -211,10 +314,10 @@ class ProjectGuiTests(unittest.TestCase):
                 self.assertEqual(a.family,'parallel')
                 self.assertFalse(a.document.dirty)
 
-    def test_failed_save_during_replacement_keeps_document_and_old_file(self):
+    def test_failed_save_during_close_keeps_document_and_old_file(self):
         a=self.app;a.save_project();before=self.path.read_bytes()
         a.inputs['module'].set_text('2.25');identity=a.document.identity
-        a.new_project()
+        a.activate_action('close',None)
         with patch('project_document.os.replace',side_effect=OSError('Injected disk failure')):
             self.answer(Gtk.ResponseType.ACCEPT)
         self.assertEqual(a.document.identity,identity)
@@ -226,13 +329,16 @@ class ProjectGuiTests(unittest.TestCase):
     def test_load_errors_and_missing_recent_do_not_replace_dirty_document(self):
         a=self.app;a.inputs['module'].set_text('invalid')
         identity=a.document.identity
+        target=self.root/'unreadable.json'
         for obj in ({'format':'unknown'}, {'format':'solidcraft-riduttori/1','family':'other','parameters':{}}, [], {'format':'solidcraft-riduttori/1','family':'helical','parameters':{'module':-1}}):
-            self.path.write_text(json.dumps(obj))
-            a.open_project_path(self.path)
+            target.write_text(json.dumps(obj))
+            a.open_project_path(target)
             self.assertEqual(a.document.identity,identity)
             self.assertIsNone(a.project_dialog)
-        a.project_store.remember(self.path)
-        self.path.unlink();a.open_project_path(self.path)
+            self.assertIn('could not be loaded',a.status.get_text())
+        a.project_store.remember(target)
+        target.unlink();a.open_project_path(target)
+        self.assertIn('could not be loaded',a.status.get_text())
         self.assertEqual(a.document.identity,identity)
         self.assertEqual(a.inputs['module'].get_text(),'invalid')
         self.assertTrue(a.document.dirty)
@@ -352,6 +458,35 @@ class ProjectGuiTests(unittest.TestCase):
         a.save_project()
         self.assertEqual(json.loads(self.path.read_text())['parameters']['input_rpm'],float(typed))
 
+    def test_spin_commit_without_binding_warning(self):
+        import warnings
+        from gui_workflow import numeric_snapshot_text, set_numeric_value
+        a = self.app
+        spin = a.inputs['module']
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter('always')
+            spin.grab_focus()
+            spin.set_text('2,750000000000000001')
+            spin.update()
+            self.assertEqual(numeric_snapshot_text(spin), '2.750000000000000001')
+            self.assertEqual(spin.get_value(), 2.75)
+            spin.set_text('-')
+            a.inputs['width'].grab_focus()
+            pump()
+            self.assertEqual(spin.get_text(), '-')
+            spin.set_text('2')
+            spin.emit('activate')
+            spin.spin(Gtk.SpinType.STEP_FORWARD, 1)
+            self.assertGreater(float(numeric_snapshot_text(spin)), 2)
+            set_numeric_value(spin, 2.123456789)
+            spin.update()
+            self.assertEqual(numeric_snapshot_text(spin), '2.123456789')
+            teeth = a.inputs['teeth']
+            teeth.set_text('30.5')
+            teeth.update()
+            self.assertEqual(teeth.get_text(), '30.5')
+        self.assertFalse(any('g_value_get_double' in str(w.message) for w in seen))
+
     def test_committing_equivalent_zeros_stays_clean_and_incomplete_input_survives(self):
         a=self.app
         a.inputs['module'].set_text('0002.0000')
@@ -384,13 +519,15 @@ class ProjectGuiTests(unittest.TestCase):
 
     def test_fractional_integer_is_not_rounded_and_failed_rebuild_rolls_back(self):
         a=self.app
+        retired=a.inputs['teeth']
         a.inputs['teeth'].set_text('30.5');a.inputs['teeth'].update()
         self.assertEqual(a.inputs['teeth'].get_text(),'30.5')
         self.assertFalse(a.refresh())
         self.assertTrue(a.document.dirty)
         identity=a.document.identity
         snapshot=a.project_snapshot()
-        self.path.write_text(json.dumps(dict(format='solidcraft-riduttori/1',family='spur',parameters=generate('spur').values)))
+        target=self.root/'rebuild.json'
+        target.write_text(json.dumps(dict(format='solidcraft-riduttori/1',family='spur',parameters=generate('spur').values)))
         original=a.make_fields
         first=True
         def fail_once():
@@ -399,14 +536,18 @@ class ProjectGuiTests(unittest.TestCase):
                 first=False
                 raise ValueError('Injected rebuild failure')
             return original()
-        a.open_project_path(self.path)
         with patch.object(a,'make_fields',side_effect=fail_once):
-            self.answer(Gtk.ResponseType.REJECT)
+            a.open_project_path(target)
+        self.assertIsNone(a.tabs.owner(target))
         self.assertEqual(a.document.identity,identity)
         self.assertEqual(a.project_snapshot(),snapshot)
         self.assertFalse(a.building)
         self.assertFalse(a.project_restoring)
         self.assertTrue(a.document.dirty)
+        # A spin can finish its focus transfer after rollback rebuilt the form.
+        self.assertIsNot(a.inputs['teeth'],retired)
+        retired.emit('value-changed')
+        self.assertFalse(a.pending)
         self.assertIn('Injected rebuild failure',a.status.get_text())
 
     def test_options_family_and_variant_preserve_invalid_text_and_history(self):
@@ -431,13 +572,24 @@ class ProjectGuiTests(unittest.TestCase):
         self.assertEqual(a.config()['parameters']['variant'],'single')
 
     def test_motion_edit_is_recoverable_before_activation_and_animation_does_not_add_history(self):
+        from test_interference_gui import wait_until
         a=self.app
         a.motion_speed_text.set_text('incomplete')
         self.assertTrue(a.document.dirty)
         self.assertEqual(json.loads(a.project_store.session.read_text())['snapshot']['raw']['helical']['input_rpm'],'incomplete')
         a.undo_project();self.assertFalse(a.document.dirty)
         count=len(a.document.states)
-        a.canvas.set_motion_playing(True);pump(.12);a.canvas.set_motion_playing(False)
+        serial, phase = a.canvas.render_serial, a.canvas.motion_phase
+        start = time.monotonic()
+        a.canvas.set_motion_playing(True)
+        try:
+            # The next frame can already be pending after each software
+            # render. Check progress between events instead of waiting for idle.
+            self.assertTrue(wait_until(lambda: time.monotonic() - start >= .12
+                                       and a.canvas.render_serial >= serial + 3
+                                       and a.canvas.motion_phase != phase))
+        finally:
+            a.canvas.set_motion_playing(False)
         self.assertEqual(len(a.document.states),count)
         self.assertFalse(a.document.dirty)
 
@@ -469,7 +621,7 @@ class ProjectGuiTests(unittest.TestCase):
         a.load_dialog();pump(.2);dialog=a.project_dialog
         dialog.emit('response',Gtk.ResponseType.ACCEPT)
         self.assertEqual(a.inputs['module'].get_text(),'2.5')
-        a.new_project();a.inputs['module'].set_text('2.75')
+        a.activate_action('close',None);a.inputs['module'].set_text('2.75')
         self.answer(Gtk.ResponseType.REJECT)
         self.assertEqual(a.family,'helical')
         self.assertEqual(a.inputs['module'].get_text(),'2.75')
@@ -558,6 +710,8 @@ class ProjectGuiTests(unittest.TestCase):
         previous.record(changed)
         path=a.project_store.folder/'recovery'/'precise-popup.json'
         atomic_json(path,previous.recovery())
+        # Simulate the next launch: the recovered file has no live owner.
+        a.load_config_data(dict(format='solidcraft-riduttori/1',family='parallel',parameters={}))
         a.offer_recovery()
         self.assertIsInstance(a.project_dialog,Gtk.Dialog)
         self.assertNotIsInstance(a.project_dialog,Gtk.MessageDialog)
@@ -666,7 +820,8 @@ class ProjectGuiTests(unittest.TestCase):
             other.inputs['module'].set_text('2.25')
             other.win.close();pump(.02)
             self.assertTrue(other.win.get_visible())
-            self.assertIsInstance(other.project_dialog,Gtk.MessageDialog)
+            self.assertIsInstance(other.project_dialog,Gtk.Dialog)
+            self.assertIn(target.name,other.project_dialog.get_title())
             other.project_dialog.response(code);pump(.04)
             if code==Gtk.ResponseType.CANCEL:
                 self.assertTrue(other.win.get_visible())

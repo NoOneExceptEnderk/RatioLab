@@ -5,10 +5,10 @@
 Sources, conventions and formula domains are in docs/technical/calculations.md.
 No ISO/AGMA strength verification or elastic load-distribution analysis.
 """
-from math import pi, sin, cos, tan, atan, acos, sqrt, radians, degrees
+from math import pi, sin, cos, tan, atan, acos, sqrt, radians, degrees, isfinite
 from ratio_display import ratio_parts
 
-LOAD_FIELDS = [('input_rpm', 'Input speed [rpm]', 1500, 0, 100000, 50), ('input_torque', 'Input torque [N·m]', 1, 0, 10000, 0.1), ('efficiency', 'Assumed overall efficiency [%]', 90, 1, 100, 1)]
+LOAD_FIELDS = [('input_rpm', 'Input speed [rpm]', 1500, -100000, 100000, 50), ('input_torque', 'Input torque [N·m]', 1, 0, 10000, 0.1), ('efficiency', 'Assumed overall efficiency [%]', 90, 1, 100, 1)]
 
 def gear_dimensions(z, m, pressure=20, beta=0, x=0, ha=1, hf=1.25, backlash=0.15, internal=False, topping_mm=0):
     """Rust reference dimensions, with verified decimal results in metadata."""
@@ -49,7 +49,7 @@ def force_components(torque, diameter, pressure, beta=0):
     return call('engineering_forces',dict(torque=torque,diameter=diameter,pressure=pressure,beta=beta))
 
 
-def attach_report(d):
+def attach_report(d, *, operating_notes=True):
     v = d.values
     r = d.analysis
     if d.family in ('spur', 'helical', 'double', 'parallel', 'internal', 'planetary', 'wolfrom'):
@@ -92,11 +92,14 @@ def attach_report(d):
     torque = v['input_torque']
     eta = v.get('efficiency', 100) / 100
     ratio = r.get('signed_ratio')
+    mixed = d.family == 'planetary' and v.get('variant') == 'mixed'
     r['input'] = dict(rpm=rpm, torque_Nm=torque, power_W=torque * rpm * 2 * pi / 60)
     r['assumed_efficiency'] = eta
     if ratio is not None:
-        r['output'] = dict(rpm=rpm / ratio, torque_magnitude_Nm=torque * abs(ratio) * eta, power_W=r['input']['power_W'] * eta)
-        d.metrics.append(f"Nominal output {rpm / ratio:.2f} rpm · estimated torque {r['output']['torque_magnitude_Nm']:.3f} N·m (assumed η {eta * 100:g}%)")
+        output_rpm = (r['kinematics']['stage_results'][-1]['output_rpm']
+                      if mixed or d.stages is not None else rpm / ratio)
+        r['output'] = dict(rpm=output_rpm, torque_magnitude_Nm=torque * abs(ratio) * eta, power_W=r['input']['power_W'] * eta)
+        d.metrics.append(f"Nominal output {output_rpm:.2f} rpm · estimated torque {r['output']['torque_magnitude_Nm']:.3f} N·m (assumed η {eta * 100:g}%)")
     if d.family=='rack':
         from rack_geometry import operating
         operating(d)
@@ -109,13 +112,38 @@ def attach_report(d):
                 tq = torque * q['torque_factor'] * eta ** q.get('loss_exponent', 0)
                 diameter = 2 * q['gear1']['pitch_radius'] * q['center_distance_mm'] / q['reference_center_mm']
                 q['forces'] = force_components(tq, diameter, q['working_pressure_deg'], q['gear1']['beta'])
-            d.metrics.append(f"Mesh {i + 1}: εα {q['contact_transverse']:.3f} · εβ {q['contact_overlap']:.3f} · αw {q['working_pressure_deg']:.2f}°")
+            label = f"Stage {q['stage']} · mesh {i + 1}" if mixed or d.stages is not None else f'Mesh {i + 1}'
+            d.metrics.append(f"{label}: εα {q['contact_transverse']:.3f} · εβ {q['contact_overlap']:.3f} · αw {q['working_pressure_deg']:.2f}°")
             d.notes.extend(q['warnings'])
-            if 'forces' in q:
+            if operating_notes and 'forces' in q:
                 f = q['forces']
                 d.notes.append(f"Mesh {i + 1}, nominal forces: Ft {f['tangential_N']:.2f} N, Fr {f['radial_N']:.2f} N, Fa {f['axial_N']:+.2f} N. Absolute radial/tangential values; axial sign follows pinion handedness.")
-    d.notes.append('Torque, speed and efficiency are assumed operating data. Nominal statics only: no impacts, dynamic factors, elastic load sharing, ISO/AGMA strength checks, allowable loads or bearing life calculations. The speed sign indicates relative direction.')
+    if operating_notes:
+        d.notes.append('Torque, speed and efficiency are assumed operating data. Nominal statics only: no impacts, dynamic factors, elastic load sharing, ISO/AGMA strength checks, allowable loads or bearing life calculations. The speed sign indicates relative direction.')
     return r
+
+def stage_summary(design):
+    """Keep local dimensions without standalone load estimates or sampled arrays."""
+    analysis = design.analysis
+
+    def scalars(source):
+        return {key: value for key, value in source.items()
+                if key != 'torque_factor' and
+                (type(value) in (str, bool, int) or type(value) is float and isfinite(value))}
+
+    result = {key: analysis[key] for key in ('centre_distance_mm', 'center_distance_mm')
+              if key in analysis}
+    for key in ('bevel_pair', 'face_gear', 'hypoid', 'ring_rollers', 'parallel_train'):
+        if key in analysis:
+            data = analysis[key]
+            result[key] = scalars(data)
+            if isinstance(data.get('engagement'), dict):
+                result[key]['engagement'] = scalars(data['engagement'])
+    if 'meshes' in analysis:
+        result['meshes'] = [scalars(mesh) for mesh in analysis['meshes']]
+    result['metrics'] = [metric for metric in design.metrics if not metric.startswith('Nominal output ')]
+    return result
+
 
 def report_text(d):
     r = d.analysis
@@ -137,13 +165,19 @@ def report_text(d):
     if 'signed_ratio' in r:
         ratio = r['signed_ratio']
         notation = ''.join(ratio_parts(ratio, 10))
-        lines.append(f"Input/output ratio: {notation} (i = {ratio:+.12g}); negative = opposite rotation.")
+        direction = 'sign refers to local right-hand axes' if d.stages is not None else 'negative = opposite rotation'
+        lines.append(f"Input/output ratio: {notation} (i = {ratio:+.12g}); {direction}.")
+    if d.stages is not None:
+        for stage in r['kinematics']['stage_results']:
+            lines.append(f"Stage {stage['stage']} ({stage['kind']}): {stage['input_rpm']:+.9g} → "
+                         f"{stage['output_rpm']:+.9g} rpm; local ratio {stage['signed_ratio']:+.9g}.")
     if d.family=='rack':
         q=r['rack'];out=r['linear_output']
         lines.append(f"Rack output: {out['velocity_mm_s']:+.6f} mm/s along world +X; nominal force magnitude {out['nominal_force_magnitude_N']:.6f} N using assumed efficiency.")
         lines.append(f"x = {q['pitch_radius_mm']:.9g} mm * pinion angle [rad]; no dimensionless rotary ratio.")
     for i, q in enumerate(r.get('meshes', []), 1):
-        lines.append(f"Mesh {i}: Z {q['z1']}/{q['z2']} · centre distance {q['center_distance_mm']:.6f} mm · αw {q['working_pressure_deg']:.6f}°")
+        label = f"Stage {q['stage']} · mesh {i}" if d.values.get('variant') == 'mixed' or d.stages is not None else f'Mesh {i}'
+        lines.append(f"{label}: Z {q['z1']}/{q['z2']} · centre distance {q['center_distance_mm']:.6f} mm · αw {q['working_pressure_deg']:.6f}°")
         lines.append(f"  εα {q['contact_transverse']:.6f} · εβ {q['contact_overlap']:.6f} · ε total {q['contact_total']:.6f}")
         if q.get('internal_pair_construction'):
             plan=q['internal_pair_construction'];check=plan['verification']
@@ -217,5 +251,7 @@ def report_text(d):
         lines.append('  Binary64 interpolation bound only; transverse profile error and GPU/STL conversion are separate. No total-model error or manufacturing grade certified.')
     if 'forces' in r:
         lines.append('Reference forces: ' + ', '.join((f'{k} = {v:.3f}' for k, v in r['forces'].items())))
+    if (d.values.get('variant') == 'mixed' or d.stages is not None) and d.requirements:
+        lines += ['', 'ASSEMBLY REQUIREMENTS', *d.requirements]
     lines += ['', 'ASSUMPTIONS AND LIMITATIONS'] + d.notes + ['', 'Sources and formulas: docs/technical/calculations.md. No result is an allowable load or ISO/AGMA certification.']
     return '\n'.join(lines) + '\n'

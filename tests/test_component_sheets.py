@@ -25,6 +25,30 @@ def metadata(design, index=0):
 
 
 class ComponentSheetTests(unittest.TestCase):
+    def test_archives_do_not_use_active_slots_and_are_preserved_on_replacement(self):
+        import stage_chain
+        before = stage_chain.generate([dict(family='parallel', parameters={}, angle=0)])
+        after = stage_chain.generate([dict(family='parallel', parameters={'width': 12}, angle=0)])
+        saved = metadata(before)
+        key = sheets.component_key(before, 0)
+        for i in range(499):
+            sheets._archive(saved['components'], key, dict(saved['components'][key], fields={'drawing':str(i)}))
+        draft = sheets.draft(after, 0, saved)
+        updated = sheets.apply(after, 0, saved, {}, {'drawing':'New'}, draft['checks'])
+        self.assertEqual(len(updated['components']), 501)
+        self.assertIn(saved['components'][key], updated['components'].values())
+        self.assertEqual(sheets.report(after, 0, updated)['fields'], {'drawing':'New'})
+        self.assertEqual(sheets.normalize(json.loads(json.dumps(updated))), updated)
+        for i in range(499):
+            updated['components'][f'other-{i}'] = updated['components'][key]
+        sheets.normalize(updated)
+        with self.assertRaisesRegex(ValueError, '500 active'):
+            sheets.normalize(dict(updated, components=dict(updated['components'], overflow=updated['components'][key])))
+        changed = stage_chain.generate([dict(family='parallel', parameters={'width': 13}, angle=0)])
+        with self.assertRaisesRegex(ValueError, '500 archived'):
+            sheets.apply(changed, 0, updated, {}, {}, sheets.draft(changed, 0, updated)['checks'])
+        self.assertEqual(sheets.report(after, 0, updated)['fields'], {'drawing':'New'})
+
     def test_each_component_keeps_its_own_fields_and_company_is_shared(self):
         design=generate('parallel');first=metadata(design);old=deepcopy(first)
         draft=sheets.draft(design,1,first)

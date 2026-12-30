@@ -121,6 +121,8 @@ export class SettingsPanel {
     actions.append(importButton,exportButton,reset,file);page.insertBefore(actions,page.querySelector('.theme-colors'));
     page.append(contrastValue);
     this.row(page,'Text size',this.choice({'1':'100%','1.25':'125%','1.5':'150%'},this.prefs.text_scale,value=>this.api.change('text_scale',Number(value))));
+    this.row(page,'Interface animations',this.choice({on:'Enabled',off:'Disabled',system:'Follow system'},
+      this.prefs.animations,value=>this.api.change('animations',value)));
   }
   controls() {
     this.cancelCapture();const page=this.pages.controls;page.replaceChildren(make('h2','Controls'));

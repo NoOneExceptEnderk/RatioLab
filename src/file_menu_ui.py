@@ -7,7 +7,7 @@ from ui_language import translate
 
 SECTIONS = (
     (('new', 'New project'), ('open', 'Open project…'), ('recent', 'Recent projects…')),
-    (('save', 'Save'), ('save-as', 'Save As…')),
+    (('save', 'Save'), ('save-as', 'Save As…'), ('close', 'Close project')),
     (('reset-defaults', 'Reset defaults'), ('undo-reset', 'Undo reset')),
     (('updates', 'Release notes and updates…'),),
 )

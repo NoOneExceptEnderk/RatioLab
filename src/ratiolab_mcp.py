@@ -15,6 +15,7 @@ from threading import Event, Lock, Thread
 import traceback
 
 from ratiolab_agent import AgentError, AgentService, Limits
+from phase_markers import MODES as PHASE_MARK_MODES
 from release_version import RELEASE_VERSION
 
 MODERN = '2026-07-28'
@@ -64,7 +65,8 @@ TOOLS = [
     tool('bom', 'Build the real BOM, machining, procurement and source-model calculations; optionally select components.',
          dict(**REFERENCE, components=COMPONENTS), ['handle','revision'], read_only=True),
     tool('export', 'Publish a new directory atomically: real STEP/STL, SVG+DXF sections, BOM or headless package with CAD script/assets/config/manifest. No PNG. svg/dxf also includes its companion format to preserve profile metadata.',
-         dict(**REFERENCE, path=STRING, kind=dict(type='string', enum=['step','stl','svg','dxf','profiles','package'], default='package'), components=COMPONENTS),
+         dict(**REFERENCE, path=STRING, kind=dict(type='string', enum=['step','stl','svg','dxf','profiles','package'], default='package'), components=COMPONENTS,
+              phase_marks=dict(type='string', enum=list(PHASE_MARK_MODES), default='none', description='Optional recessed timing marks on eligible components of a STEP export.')),
          ['handle','revision','path']),
     tool('search', 'Finite geometric combination search, within server candidate/time/result limits; partial reports are explicit. Assembly families only.',
          dict(**REFERENCE, axes=dict(type='object', additionalProperties=dict(type='array', minItems=1, maxItems=100, items=dict(type='number'))), settings=OBJECT),

@@ -5,6 +5,8 @@ from dataclasses import replace
 import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk, GLib
+from language_ui import accessible_label
+from ui_language import catalog, translate
 from parameter_help import Help, lookup, OPTION_LABELS, CHECK_LABELS
 from parameter_help_diagrams import draw_diagram, diagram_kind
 
@@ -30,7 +32,7 @@ class Binding:
         self.button.add_css_class('flat')
         self.button.add_css_class('parameter-help-trigger')
         self.button.set_tooltip_text('Explain this parameter · F1')
-        self.button.update_property([Gtk.AccessibleProperty.LABEL], ['Explain '+label.get_text()])
+        self.button_name = None
         self.button_activation = 'explicit'
         self.button_events = Gtk.EventControllerLegacy()
         self.button_events.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -117,11 +119,19 @@ class Binding:
 
     def describe(self):
         help = self.owner.help_for(self)
-        from ui_language import translate
         language = getattr(getattr(self.owner.app, 'language', None), 'language', 'en')
         self.control.update_property([Gtk.AccessibleProperty.DESCRIPTION],
             [translate(help.meaning, language)+' '+translate(help.effect, language)+' '+translate('Press F1 for illustrated help.', language)])
-        self.button.update_property([Gtk.AccessibleProperty.LABEL], [translate('Explain', language)+' '+self.label.get_text()])
+        self.describe_button()
+
+    def describe_button(self):
+        language = getattr(getattr(self.owner.app, 'language', None), 'language', 'en')
+        # The caption may already be localized or abbreviated by its owner.
+        template = catalog()['translations'][language].get('Explain {message0}')
+        value = (template or translate('Explain', language)+' {message0}').replace('{message0}', self.label.get_text())
+        if value != self.button_name:
+            self.button.update_property([Gtk.AccessibleProperty.LABEL], [value])
+            self.button_name = value
 
     def key_pressed(self, controller, keyval, keycode, state):
         if keyval == Gdk.KEY_F1:
@@ -210,6 +220,9 @@ class HelpController:
         values.update(getattr(self.app,'option_values',{}))
         return values
 
+    def placed(self):
+        return bool(getattr(getattr(self.app, 'stage_ui', None), 'rows', None))
+
     def help_for(self, binding):
         if binding.key == SECTION_KEY:
             return Help('Model & dimensions',
@@ -217,7 +230,7 @@ class HelpController:
                         'Set dimensions in the grouped controls and inspect the model and results. '
                         'Advanced groups expose the additional geometry and assembly options supported by the selected model.',
                         'text', '')
-        result = lookup(self.app.family, binding.key, self.values())
+        result = lookup(self.app.family, binding.key, self.values(), placed=self.placed())
         if self.app.family in ('spur', 'helical', 'double') and binding.key in ('input_rpm', 'input_torque'):
             result = replace(result, diagram='single_motion')
         return result
@@ -271,6 +284,7 @@ class HelpController:
             row = wrapper
         binding = Binding(self, label, control, key, row)
         label._parameter_help_binding = binding
+        label.connect_after('notify::label', lambda caption, _: caption._parameter_help_binding.describe_button())
         self.bindings[key] = binding
         self.all_bindings.append(binding)
         label.connect('unmap', lambda *_: self.close() if self.active is binding else None)
@@ -390,7 +404,7 @@ class HelpController:
         top.append(family)
         close = Gtk.Button.new_from_icon_name('window-close-symbolic')
         close.set_tooltip_text('Close guide · Escape')
-        close.update_property([Gtk.AccessibleProperty.LABEL], ['Close parameter guide'])
+        accessible_label(self.app, close, 'Close parameter guide')
         close.connect('clicked', lambda _: self.close(dismissed=True))
         self.close_button = close
         top.append(close)
@@ -420,11 +434,12 @@ class HelpController:
         self.drawing.set_content_width(360)
         self.drawing.set_content_height(220)
         def draw(area, cr, width, height):
-            draw_diagram(area, cr, width, height, help, key=binding.key,
+            draw_diagram(area, cr, width, height, help, key=binding.key, placed=self.placed(),
                          family=self.app.family, values=self.values(), numbered=self.app.language.language != 'en')
         self.drawing.set_draw_func(draw)
-        self.drawing.update_property([Gtk.AccessibleProperty.LABEL], ['Diagram: '+help.dimension])
-        illustrated = diagram_kind(self.app.family,binding.key,help) not in ('text','empty')
+        accessible_label(self.app, self.drawing, 'Diagram: '+help.dimension)
+        illustrated = (help.title != 'Global input speed' and
+                       diagram_kind(self.app.family,binding.key,help) not in ('text','empty'))
         self.drawing.set_visible(False)
         self.diagram_expander = Gtk.Expander(label='Show diagram')
         diagram_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -432,7 +447,7 @@ class HelpController:
         self.diagram_legend = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         import cairo
         context = cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 360, 220))
-        annotations = draw_diagram(None, context, 360, 220, help, key=binding.key,
+        annotations = draw_diagram(None, context, 360, 220, help, key=binding.key, placed=self.placed(),
             family=self.app.family, values=self.values(), numbered=True).annotations
         for index, annotation in enumerate(annotations, 1):
             row = Gtk.Box(spacing=6)
@@ -649,14 +664,13 @@ def bind_options(app):
     # Stable direct refs for controls created outside the parameter sections.
     if app.variant_box.get_visible():
         owner.bind(app.variant_caption, app.variant_selector, 'variant')
-    # Each triple-member stage has two captions plus a derived fixed member.
+    # Only editable roles need a help trigger. The output follows the two selections.
     for key, roles in getattr(app, 'io_role_selectors', {}).items():
-        for role in ('input', 'output'):
-            control = roles[role];row=control.get_parent();label=row.get_first_child()
-            owner.bind(label, control, key, row)
-    for button in getattr(app, 'io_mode_buttons', {}).values():
-        if isinstance(button, Gtk.CheckButton):
-            caption = button.get_child()
-            if isinstance(caption, Gtk.Label):
-                row=Gtk.Box(spacing=4);button.set_child(None);row.append(caption);button.set_child(row)
-                owner.bind(caption, button, 'io_scheme', row)
+        for control in roles.values():
+            group = control.get_parent()
+            owner.bind(group.get_first_child(), control, key, group)
+    forward = getattr(app, 'io_mode_buttons', {}).get('forward')
+    if forward:
+        cards = forward.get_parent()
+        group = cards.get_parent()
+        owner.bind(group.get_first_child(), cards, 'io_scheme', group)

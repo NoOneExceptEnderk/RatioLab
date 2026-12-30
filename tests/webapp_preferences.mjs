@@ -10,9 +10,12 @@ globalThis.localStorage = {getItem:key=>data.get(key) ?? null, setItem:(key,valu
 const module = await webModules(root).load('./preferences.js');
 const {DEFAULTS,PREFERENCES_KEY,normalizePreferences,readPreferences,savePreferences} = module.namespace;
 assert.deepEqual(readPreferences(),DEFAULTS);
+assert.equal(readPreferences().animations,'on');
+assert.equal(normalizePreferences({animations:'bad'}).animations,'on');
+assert.equal(normalizePreferences({animations:'system'}).animations,'system');
 for (const invalid of [null,[],true,'bad',{theme:[],language:'xx',text_scale:true,hover_help:1,zoom_speed:Infinity,rotation_speed:0,invert_zoom:'yes'}]) assert.deepEqual(normalizePreferences(invalid),DEFAULTS);
 data.set(PREFERENCES_KEY,JSON.stringify({custom:{keep:7}}));
-const chosen = {theme:'light',language:'it',text_scale:1.5,hover_help:false,zoom_speed:.5,rotation_speed:2,invert_zoom:true};
+const chosen = {theme:'light',language:'it',animations:'off',text_scale:1.5,hover_help:false,zoom_speed:.5,rotation_speed:2,invert_zoom:true};
 assert.equal(savePreferences(chosen),true);
 assert.deepEqual(readPreferences(),{...DEFAULTS,...chosen});
 assert.deepEqual(JSON.parse(data.get(PREFERENCES_KEY)).custom,{keep:7});

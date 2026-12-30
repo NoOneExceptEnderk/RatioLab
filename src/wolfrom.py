@@ -44,7 +44,7 @@ def prepare(supplied):
     allowed = {q[0] for q in SPECS + LOAD_FIELDS}
     from tooth_tips import specs as tip_specs
     allowed.update(q[0] for q in tip_specs('wolfrom', supplied.get('variant','spur')))
-    allowed.update(('variant', 'io_scheme', 'double_style', 'helix', 'gap'))
+    allowed.update(('variant', 'io_scheme', 'double_style', 'helix', 'gap', 'construction_preset'))
     allowed.update(catalog_options('wolfrom', {}))
     allowed.update(hardware_options('wolfrom', {}))
     from shaft_connections import fields, ports, profile_key
@@ -283,14 +283,20 @@ def build(d):
                      hub_interval_mm=[w1,z2], carrier_intervals_mm=[[-c-t,-c],[top+c,top+c+t]],
                      radial_envelope_basis='addendum circles, actual paired ring tips, bore/root bounds; axially disjoint layers and supports'))
     tooth_label = {'spur':'spur', 'helical':'helical', 'double':'double helical'}[v['variant']]
+    cage = v.get('construction_preset') == 'cage_ring_output'
     d.metrics = [f"Two-rim {tooth_label} Wolfrom · reduction {envelope['signed_ratio']:+.6g}:1",
         f'Z sun / first planet / fixed ring: {s}/{p1}/{rf} · second planet / output ring: {p2}/{ro}',
         f"Derived second module {m2:.9g} mm · common centre distance {a:.6g} mm · {v['planets']} identical compounds",
-        'Accessible output annulus; first ring fixed; open carrier with nominal pins']
+        f"Accessible output annulus; first ring fixed; carrier cage with {v['planets']} bridges and nominal pins"
+        if cage else 'Accessible output annulus; first ring fixed; open carrier with nominal pins']
     d.notes.extend([
         'Two-rim, zero-shift Wolfrom: sun input, first ring fixed, second ring output. Both planet rims and their connecting hub are rigidly associated with one common compound clocking at their lower layer faces. No independent rim clocking or CAD motion joints.',
         'Both paired internal profiles require clear bounded neutral-backlash transverse polygon certificates; usable and nominal contact ratios are at least 1 for all three meshes. Certificates exclude analytic chord error, loaded contact, exported interpolation, cutter envelopes and manufacturing checks.',
-        'Open nominal assembly: separated toothed layers, face-touching compound hubs, common carrier plates/pins and a sun shaft. Output is the exposed second annulus. Ring fixing, output mounting, bearings, keys, retention, drive hardware and fits must be designed externally; no housing is generated.',
+        ('Nominal cage assembly: bridges join the common carrier plates independently of the rotating second annulus. '
+         'The assembly has separated toothed layers, face-touching compound hubs, common carrier pins and a sun shaft. '
+         'Output is the exposed second annulus. Ring fixing, output mounting, bearings, keys, retention, drive hardware '
+         'and fits must be designed externally; no housing is generated.'
+         if cage else 'Open nominal assembly: separated toothed layers, face-touching compound hubs, common carrier plates/pins and a sun shaft. Output is the exposed second annulus. Ring fixing, output mounting, bearings, keys, retention, drive hardware and fits must be designed externally; no housing is generated.'),
         'Compound pin bores include radial assembly clearance. Gear hubs and the sun shaft use nominal touching interfaces; these do not establish torque transmission or bearing capacity.',
         'No forces per planet are inferred: elastic load sharing and circulating power losses are not solved. Overall efficiency is a user assumption, not a Wolfrom efficiency prediction. No physical reversibility, self-locking, strength, life or conformity claim is made.',
     ])

@@ -18,6 +18,7 @@ class Element extends EventTarget {
   get parentElement(){return this.parent;}
   append(...children){for(const child of children){if(child.parent){const i=child.parent.children.indexOf(child);if(i>=0)child.parent.children.splice(i,1);}child.parent=this;this.children.push(child);}}
   replaceChildren(...children){for(const child of this.children)child.parent=null;this.children=[];this.append(...children);}
+  before(node){this.parent?.insertBefore(node,this);}
   insertBefore(child,before){const i=this.children.indexOf(before);child.parent=this;this.children.splice(i<0?this.children.length:i,0,child);}
   setAttribute(k,v){this.attributes[k]=String(v);}
   getAttribute(k){return this.attributes[k]??null;}
@@ -35,9 +36,12 @@ class Element extends EventTarget {
 }
 const nodes=new Map();const el=id=>{if(!nodes.has(id)){const n=new Element();n.connected=true;nodes.set(id,n);}return nodes.get(id);};
 globalThis.document=Object.assign(new EventTarget(),{getElementById:el,createElement:tag=>new Element(tag),querySelectorAll:()=>[],activeElement:null,body:el('body'),documentElement:{clientWidth:1280}});
-// Match the real motion bar's help anchor around the precise RPM input.
+// Mirror the motion bar and its adjacent validation row in index.html.
 const motionControls=new Element();motionControls.className='motion-bar input-controls';
-motionControls.append(el('motion-rpm'));document.body.append(motionControls);
+motionControls.append(el('motion-rpm'));
+const rpmFeedback=new Element();rpmFeedback.className='field-error';rpmFeedback.hidden=true;
+rpmFeedback.append(el('error-input_rpm'),el('rpm-correction'));
+document.body.append(motionControls,rpmFeedback);
 globalThis.window={innerHeight:800};
 globalThis.fetch=async path=>{assert.equal(path,'./help-illustrations.json');return {ok:true,json:async()=>JSON.parse(fs.readFileSync(root+'webapp/help-illustrations.json','utf8'))};};
 globalThis.requestAnimationFrame=()=>0;globalThis.cancelAnimationFrame=()=>{};
@@ -58,7 +62,7 @@ deps['./model-catalog.js']=new vm.SyntheticModule(['initModelCatalog','selection
 deps['./choice-menu.js']=dependency('initChoiceMenus',()=>({close(){}}));
 
 let source=fs.readFileSync(root+'webapp/app.js','utf8').replace(/setup\(\);\s*$/,'');
-source+=`\nexport {doc,renderFields,makeDriveConnections,syncMotionControl,currentValid,generateCurrent,openProject,scrubPreviewPhase};
+source+=`\nexport {doc,renderFields,makeDriveConnections,changeOption,syncMotionControl,currentValid,generateCurrent,openProject,scrubPreviewPhase};
 export function initialize(testSchema,testDesign,transport) {
   startup=true; schema=structuredClone(testSchema); catalog={project_format:'solidcraft-riduttori/1',families:[{key:'wolfrom',...schema}]};
   doc.replace('wolfrom',schema,testDesign.values); engine=transport; design=structuredClone(testDesign); design.parts=[];
@@ -68,7 +72,7 @@ export function initialize(testSchema,testDesign,transport) {
 export function previewDimensions(family,nextSchema){startup=true; schema=structuredClone(nextSchema);catalog={families:[{key:family,label:family,...schema}]};doc.replace(family,schema,{});design=null;validToken=null;startup=false;renderFields();}
 let previewCalls=[]; export function phaseCalls(){return previewCalls;}
 export async function acceptDimensionGeneration(){
-  previewCalls=[]; engine={failure:null,async request(method,payload){previewCalls.push(method);if(method==='generate')return {family:doc.family,design_id:99,values:payload.parameters,triangle_count:0,motion:{supported:true,message:'Fixture generated'},parts:[]};if(method==='pose')return {frames:[{parts:[]}]};throw Error('Unexpected fixture request '+method);}};
+  previewCalls=[]; engine={failure:null,async request(method,payload){previewCalls.push(method);if(method==='generate')return {family:doc.family,design_id:99,values:payload.parameters,analysis:{},triangle_count:0,motion:{supported:true,message:'Fixture generated'},parts:[]};if(method==='pose')return {frames:[{parts:[]}]};throw Error('Unexpected fixture request '+method);}};
   viewer.setDesign=next=>{viewer.design=next;};viewer.applyFrame=frame=>{viewer.frame=frame;};await generateCurrent();
 }
 export function snapshot(){return {design,phase,sourceParameters,validToken};}
@@ -106,20 +110,27 @@ assert.ok(texts(previousHelp).includes(fixture.previous_schema.fields.find(f=>f.
 a.doc.editNumber('input_rpm','-600,000000000123');document.activeElement=el('motion-rpm');
 const focused=document.activeElement,transitionDraft=structuredClone(a.doc.state),transitionHistory=structuredClone(a.doc.past);
 a.setTestSchema(fixture.schema);a.syncMotionControl();
+assert.equal(el('rpm-direction').getAttribute('aria-pressed'),'true');
+assert.equal(Number(el('rpm-slider').value),600.000000000123);
+assert.equal(rpmFeedback.hidden,true);
 const currentHelp=openMotionHelp('Sun input speed · rpm');
 assert.equal(currentHelp,previousHelp,'Parameter guides reuse one shared pane');
 for(const expected of ['Sun input speed · rpm','+Z','first ring stays fixed'])assert.ok(texts(currentHelp).includes(expected),expected);
 assert.ok(texts(currentHelp).includes(fixture.schema.fields.find(f=>f.key==='input_rpm').help.meaning));
 assert.equal(document.activeElement,focused);assert.equal(el('motion-rpm').value,'-600,000000000123');
 assert.deepEqual(a.doc.state,transitionDraft);assert.deepEqual(a.doc.past,transitionHistory);
+// The same feedback row must show and clear a signed speed error.
+a.doc.editNumber('input_rpm','-100001');a.syncMotionControl();
+assert.equal(rpmFeedback.hidden,false);assert.ok(el('error-input_rpm').textContent);
+assert.equal(el('motion-rpm').getAttribute('aria-invalid'),'true');
+a.doc.editNumber('input_rpm','-2800');a.syncMotionControl();
+assert.equal(rpmFeedback.hidden,true);assert.equal(el('error-input_rpm').textContent,'');
+assert.equal(el('motion-rpm').value,'-2800');assert.equal(Number(el('rpm-slider').value),1000);
 document.activeElement=null;a.initialize(fixture.schema,fixture.design,transport);
 const io=fixture.schema.options.find(f=>f.key==='io_scheme');
 assert.deepEqual(io.choices.map(c=>c.value),['sun_output_ring']);assert.ok(io.help.meaning);
 const connections=a.makeDriveConnections(io);const labels=texts(connections);
-const nominal=connections.children.find(n=>n.className==='drive-result');
-assert.ok(nominal,'The nominal output stays outside the collapsed motion details');
-assert.equal(nominal.children[0].textContent,'Nominal output');
-assert.equal(Number(nominal.children[1].textContent),fixture.design.analysis.kinematics.stage_results[0].rates_rpm.output);
+assert.ok(!labels.includes('Nominal output'),'Output speed is already in the results band');
 const motionDetails=connections.children.find(n=>n.tagName==='DETAILS');assert.ok(motionDetails);
 assert.equal(motionDetails.open,false);assert.equal(motionDetails.children[0].textContent,'Motion details');
 for(const expected of ['sun 600 rpm','carrier 60 rpm','compound spin -75 rpm','output ring 1 rpm','fixed first ring 0 rpm'])assert.ok(texts(motionDetails).includes(expected),expected+' remains in the motion details');
@@ -143,7 +154,8 @@ const module2=derived.find(n=>texts(n).includes('Second layer module'));
 assert.ok(texts(module2).includes('0.592105263158'));assert.ok(module2.title.includes('0.5921052631578947'));
 assert.ok(module2.parent.classList.contains('primary-geometry'),'Derived module remains a full-width sibling of pairs');
 assert.ok(module2.parent.children.some(n=>n.className==='parameter-pair'),'Actual parameter cards retain their shared pair wrapper');
-assert.equal(el('motion-caption').textContent,'Sun input speed');assert.ok(el('motion-rpm').title.includes('Signed sun'));assert.ok(Number(el('rpm-slider').min)<0);
+assert.equal(el('motion-caption').textContent,'Sun input speed');assert.ok(el('motion-rpm').title.includes('Signed sun'));
+assert.equal(Number(el('rpm-slider').min),0);assert.equal(Number(el('rpm-slider').max),1000);
 
 // Rejected geometry leaves the accepted viewer stale, preserves exact raw text,
 // and keeps the document history/recovery reversible. No stale RPC succeeds.
@@ -187,19 +199,23 @@ for(const [key,caption]of [['module','Module · mm'],['width','Face width · mm'
   assert.equal(descendants(inputBox).some(n=>n.className==='unit'),false,'Units stay in the label, outside the precise input');
 }
 
-const allParameters=compact.find(n=>n.className==='all-model-parameters');assert.ok(allParameters);
-for(const key of ['bore','output_bore','center_extra'])assert.ok(descendants(allParameters).some(n=>n.dataset.field===key),key+' stays available');
+const allParameters=compact.find(n=>n.classList.contains('all-model-parameters'));assert.ok(allParameters);
+for(const key of ['bore','output_bore'])assert.ok(descendants(allParameters).some(n=>n.dataset.field===key),key+' stays available');
 const advanced=compact.find(n=>n.tagName==='DETAILS' && texts(n.children[0])==='Advanced tooth geometry');assert.ok(advanced);
-for(const key of ['pressure','profile_shift','backlash'])assert.ok(descendants(advanced).some(n=>n.dataset.field===key),key+' stays available');
+for(const key of ['pressure','profile_shift','backlash','center_extra'])assert.ok(descendants(advanced).some(n=>n.dataset.field===key),key+' stays available');
 // An accepted edit behind the compact disclosure keeps that disclosure open,
 // the exact typed spelling, and the user's caret/selection through rebuilding.
 allParameters.open=true;allParameters.dispatchEvent(new Event('toggle'));
-const centreRow=descendants(allParameters).find(n=>n.dataset.field==='center_extra');
+advanced.open=true;advanced.dispatchEvent(new Event('toggle'));
+const centreRow=descendants(advanced).find(n=>n.dataset.field==='center_extra');
 const centreInput=descendants(centreRow).find(n=>n.tagName==='INPUT');
 centreInput.value='0,1234567890123';centreInput.focus();centreInput.setSelectionRange(2,8);centreInput.dispatchEvent(new Event('input'));
 const editedHistory=structuredClone(a.doc.past);await a.acceptDimensionGeneration();
-assert.equal(a.currentValid(),true);const rebuilt=descendants(el('parameters')).find(n=>n.className==='all-model-parameters');
+assert.equal(a.currentValid(),true);const rebuilt=descendants(el('parameters')).find(n=>n.classList.contains('all-model-parameters'));
 assert.equal(rebuilt.open,true);assert.equal(document.activeElement.dataset.key,'center_extra');
+assert.notEqual(document.activeElement,centreInput);
+assert.ok(el('parameters').contains(document.activeElement));
+assert.equal(document.activeElement.closest('details').open,true);
 assert.equal(document.activeElement.value,'0,1234567890123');assert.equal(document.activeElement.selectionStart,2);assert.equal(document.activeElement.selectionEnd,8);
 assert.equal(a.doc.entries.center_extra.text,'0,1234567890123');assert.deepEqual(a.doc.past,editedHistory);
 // Preview phase uses only the existing pose RPC: no regeneration, document
@@ -209,4 +225,40 @@ el('phase-range').value='1.234';await a.scrubPreviewPhase();
 assert.equal(a.snapshot().phase,1.234*Math.PI/180);assert.equal(a.snapshot().design,phaseDesign);
 assert.deepEqual(a.phaseCalls().slice(phaseCallCount),['pose']);assert.deepEqual(a.doc.state,phaseDraft);assert.deepEqual(a.doc.past,phaseHistory);
 assert.equal(el('motion-phase').textContent,'Reference phase · 1.2°');
+// Use the real schema and editor for every three-member connection.
+for (const [family,schema] of Object.entries(fixture.drives)) {
+  const spec = schema.options.find(field => field.key === 'io_scheme');
+  a.doc.replace(family,schema);
+  const drive = () => a.makeDriveConnections(spec);
+  const choose = (role,value) => {
+    const control = drive().querySelector('.io-'+role).querySelector('select');
+    assert.ok(control.children.some(option => option.value === value));
+    control.value = value;
+    control.dispatchEvent(new Event('change'));
+  };
+  assert.equal(drive().querySelector('.drive-reset'),null);
+  const seen = new Set();
+  for (const {value} of spec.choices) {
+    const [input,output,fixed] = value.split('_');
+    const [driver,,held] = a.doc.draft.options.io_scheme.split('_');
+    choose('fixed',fixed);
+    assert.equal(a.doc.draft.options.io_scheme.split('_')[0],driver === fixed ? held : driver);
+    choose('input',input);
+    assert.equal(a.doc.draft.options.io_scheme,value);
+    assert.equal(drive().querySelectorAll('select').length,2);
+    assert.equal(drive().querySelector('.io-output').querySelector('strong').textContent,
+                 spec.choices.find(choice=>choice.value.startsWith(output+'_')).label.split(' → ')[0]);
+    seen.add(value);
+  }
+  assert.equal(seen.size,6);
+  if (family === 'cycloidal') {
+    a.changeOption('eccentric_design','fdm_bolted');
+    assert.equal(a.doc.draft.options.io_scheme,'eccentric_output_ring');
+    assert.equal(drive().querySelectorAll('select').length,1);
+    choose('fixed','output');
+    assert.equal(a.doc.draft.options.io_scheme,'eccentric_ring_output');
+  }
+  drive().querySelector('.drive-reset').click();
+  assert.equal(a.doc.draft.options.io_scheme,spec.default);
+}
 console.log('Wolfrom browser state checks passed');

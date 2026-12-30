@@ -16,6 +16,7 @@ import app as module
 from geometry import generate
 import preview3d
 from motion_controls import scale_rpm
+from project_document import Document
 
 
 def pump(seconds=.05):
@@ -72,6 +73,43 @@ class GeometryRefreshGuiTests(unittest.TestCase):
                     if fail:raise ValueError('Obsolete generator failure')
             return generate(family,values)
         return patch.object(module,'generate',side_effect=work)
+
+    def test_late_activation_result(self):
+        a = self.app
+        for drop in (False, True):
+            for fail in (False, True):
+                with self.subTest(drop=drop, fail=fail):
+                    started, release = Event(), Event()
+                    try:
+                        with self.held_generator(release, started, fail=fail), \
+                                patch.object(a.geometry_worker, 'submit', wraps=a.geometry_worker.submit) as submit:
+                            self.edit(a.design.values['width'] + 1)
+                            wait_until(started.is_set)
+                            request = submit.call_args.args[0]
+                            old_stamp = a.tabs.stamp()
+                            second = a.tabs.add(Document(a.project_snapshot()))
+                            self.assertTrue(a.activate_tab(second.document.identity))
+                            if drop:
+                                a.tabs.drop(old_stamp[0])
+                            else:
+                                self.assertTrue(a.activate_tab(old_stamp[0]))
+                                a.tabs.drop(second.document.identity)
+                                self.assertEqual(a.document.token, old_stamp[:2])
+                            self.assertNotEqual(a.tabs.stamp(), old_stamp)
+                            current_design = a.design
+                            release.set()
+                            wait_until(lambda: a.geometry_worker.thread is None)
+                            pump()
+                            self.assertIs(a.design, current_design)
+                            # Simulate delivery already past the worker's serial gate.
+                            a._geometry_waiting = True
+                            a.geometry_completed(request, None, ValueError('Obsolete generator failure'))
+                            self.assertTrue(a._geometry_waiting)
+                            self.assertIs(a.design, current_design)
+                            self.assertNotIn('Obsolete generator failure', a.status.get_text())
+                    finally:
+                        release.set()
+                        a._geometry_waiting = False
 
     def test_held_worker_keeps_widgets_and_timer_responsive_and_latest_request_wins(self):
         a=self.app;previous=a.design;scene=a.canvas.scene;started=Event();release=Event();calls=[];main=get_ident()

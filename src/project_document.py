@@ -15,13 +15,17 @@ FORMAT = 'ratiolab-recovery/1'
 
 
 def atomic_json(path, value):
-    """Replace one complete UTF-8 file after flushing a same-directory staging file."""
-    path = Path(path)
     payload = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False)+'\n'
+    atomic_bytes(path, payload.encode('utf-8'))
+
+
+def atomic_bytes(path, payload):
+    """Replace one complete file after flushing a same-directory staging file."""
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix='.'+path.name+'-', dir=path.parent)
     try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+        with os.fdopen(fd, 'wb') as stream:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
@@ -33,6 +37,8 @@ def atomic_json(path, value):
 def comparable(snapshot):
     result = deepcopy(snapshot)
     result.pop('automatic', None)
+    if 'inactive_planetary' in result:
+        result['inactive_planetary'] = comparable(result['inactive_planetary'])
     for family, fields in list(result.get('raw', {}).items()):
         for key, text in list(fields.items()):
             try:
@@ -87,11 +93,14 @@ class Document:
     def barrier(self):
         self._group = None
 
-    def record(self, snapshot, group=None, now=None):
+    def record(self, snapshot, group=None, now=None, *, complete_group=False):
         if equivalent(snapshot, self.states[self.index]):
             return False
         now = time.monotonic() if now is None else now
-        combine = (group is not None and group == self._group and now-self._when < .7
+        # A worker can finish the same edit after the typing interval expires.
+        # Checkpoints, other edits and history navigation still break the group.
+        combine = (group is not None and group == self._group
+                   and (complete_group or now-self._when < .7)
                    and self.index > 0 and self.index == len(self.states)-1
                    and not equivalent(self.states[self.index], self.clean))
         del self.states[self.index+1:]
@@ -103,7 +112,7 @@ class Document:
         if len(self.states) > 201:
             self.states.pop(0)
             self.index -= 1
-        self._group, self._when = group, now
+        self._group, self._when = None if complete_group else group, now
         self.revision += 1
         return True
 
@@ -142,8 +151,15 @@ class Document:
 def validate_snapshot(value, families):
     if (not isinstance(value, dict)
             or not {'family','values','raw'} <= set(value)
-            or set(value)-{'family','values','raw','automatic','quality','component_sheets'}):
+            or set(value)-{'family','values','raw','automatic','quality','component_sheets','inactive_planetary',
+                           'stages','pending_stage','ordinary_drafts','sheet_source','rpm_rejected'}):
         raise ValueError('Invalid recovery snapshot')
+    if 'inactive_planetary' in value:
+        draft = value['inactive_planetary']
+        if (not isinstance(draft, dict) or set(draft) != {'family','values','raw','automatic'}
+                or 'planetary' not in families):
+            raise ValueError('Invalid planetary draft')
+        validate_snapshot(draft, ('planetary',))
     from geometry_quality import normalize
     normalize(value.get('quality'))
     from component_sheets import normalize as normalize_sheets
@@ -175,6 +191,27 @@ def validate_snapshot(value, families):
                            for key in keys)):
             raise ValueError('Invalid recovery numeric display metadata')
     result = deepcopy(value)
+    if 'ordinary_drafts' in result:
+        draft = result['ordinary_drafts']
+        if ('stages' not in result or not isinstance(draft, dict)
+                or set(draft) != {'family', 'values', 'raw', 'automatic'}):
+            raise ValueError('Invalid inactive model drafts')
+        result['ordinary_drafts'] = validate_snapshot(draft, families)
+    if 'stages' in result:
+        from stage_chain import drafts
+        result['stages'] = drafts(result['stages'])
+    if 'sheet_source' in result:
+        if 'stages' not in result or not result.get('component_sheets'):
+            raise ValueError('Invalid recovery sheet source')
+        source = result['sheet_source'] = drafts(result['sheet_source'])
+        if [r['family'] for r in source] != [r['family'] for r in result['stages']]:
+            raise ValueError('Invalid recovery sheet stages')
+    if 'rpm_rejected' in result and ('pending_stage' not in result or result['rpm_rejected'] is not True):
+        raise ValueError('Invalid recovery input speed state')
+    if 'pending_stage' in result:
+        index = result['pending_stage']
+        if type(index) is not int or not 0 <= index < len(result.get('stages', ())):
+            raise ValueError('Invalid recovery stage')
     from kinematics import migrate_saved_parameters
     if 'worm' in result['values']:
         result['values']['worm'] = migrate_saved_parameters('worm', result['values']['worm'])

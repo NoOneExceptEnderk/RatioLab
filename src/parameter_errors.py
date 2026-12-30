@@ -42,6 +42,16 @@ SHORT = {
 }
 
 
+def bound_side(limit):
+    """Which end of the interval the diagnostic actually identifies."""
+    lower, upper = limit.get('lower'), limit.get('upper')
+    if upper is not None and (lower is None or limit.get('violation') == 'upper'):
+        return 'upper'
+    if lower is not None and (upper is None or limit.get('violation') == 'lower'):
+        return 'lower'
+    return None
+
+
 def compact(error, field=None):
     """Short UI copy; numerical limits come exclusively from the validator.
 
@@ -52,13 +62,13 @@ def compact(error, field=None):
     if field is None and len(error.limits)==1:field=next(iter(error.limits))
     limit=error.limits.get(field, {})
     upper,lower=limit.get('upper'),limit.get('lower')
-    violation=limit.get('violation')
+    side=bound_side(limit)
     def number(value):
         return str(int(value)) if value==int(value) else str(value)
-    if upper is not None and (lower is None or violation=='upper'):
+    if side=='upper':
         template='Too large. Below: {value}.' if limit.get('upper_exclusive') else 'Too large. Maximum: {value}.'
         return template.replace('{value}',number(upper))
-    if lower is not None and (upper is None or violation=='lower'):
+    if side=='lower':
         template='Too small. Above: {value}.' if limit.get('lower_exclusive') else 'Too small. Minimum: {value}.'
         return template.replace('{value}',number(lower))
     if lower is not None and upper is not None:

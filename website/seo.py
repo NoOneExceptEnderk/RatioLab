@@ -19,7 +19,7 @@ APP_TITLE = 'RatioLab web app — Gear and reducer generator in your browser'
 APP_DESCRIPTION = 'Create parametric gears and reducers in your browser. Set dimensions, inspect 3D motion and download STEP/STL models or JSON projects with free, open-source RatioLab.'
 IMAGE_VERSION = hashlib.sha256((Path(__file__).resolve().parent / 'assets/workspace.png').read_bytes()).hexdigest()[:16]
 IMAGE = ORIGIN + '/assets/workspace.png?v=' + IMAGE_VERSION
-IMAGE_ALT = 'RatioLab desktop workspace showing a two-stage planetary reducer, motion inputs and outputs, and a 3D preview.'
+IMAGE_ALT = 'RatioLab desktop: parallel shaft reducer with a 20-tooth pinion, a 60-tooth wheel and an output speed of −500 rpm.'
 
 
 def canonical(route):
@@ -80,8 +80,8 @@ def metadata(route, title, description, *, schema=None, noindex=False):
         for prefix, attr in (('og:', 'property'), ('twitter:', 'name')):
             for key, value in (('title', title), ('description', description), ('image', IMAGE), ('image:alt', IMAGE_ALT)):
                 lines.append(f'<meta {attr}="{prefix}{key}" content="{escape(value)}">')
-        lines.extend(['<meta property="og:image:width" content="1221">',
-                      '<meta property="og:image:height" content="657">',
+        lines.extend(['<meta property="og:image:width" content="1470">',
+                      '<meta property="og:image:height" content="920">',
                       '<meta name="twitter:card" content="summary_large_image">'])
     if schema is not None:
         lines.append(json_script(schema))

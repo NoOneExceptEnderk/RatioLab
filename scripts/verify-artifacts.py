@@ -9,6 +9,10 @@ import tomllib
 import zipfile
 
 
+# Match the explicit exclusions in MANIFEST.in even in a developer checkout.
+PRIVATE_DEVELOPMENT_FILES = {'scripts/check-development.py', 'tests/test_development_checks.py'}
+
+
 def runtime_modules(root, project):
     """Check local dependencies independently of the distribution's module list.
 
@@ -96,7 +100,7 @@ def verify(folder):
             required |= {p.relative_to(root).as_posix() for p in (root/'rust').rglob('*') if p.is_file()}
             assert not any(name.startswith('target/') for name in files),'Rust build products must not enter the sdist'
             required |= {'src/'+name for name in modules | resources}
-            required |= {'tests/'+path.name for path in (root/'tests').glob('test_*.py')}
+            required |= {'tests/'+path.name for path in (root/'tests').glob('test_*.py')} - PRIVATE_DEVELOPMENT_FILES
             # Include every font payload, licence and provenance record, rather
             # than maintaining a second list that can omit a newly added font.
             fonts = {'packaging/fonts/'+path.relative_to(root/'packaging/fonts').as_posix()
@@ -109,6 +113,8 @@ def verify(folder):
             assert not modules & files, f'{artifact}: application modules outside src/'
             assert not {'bearing-catalog.json', 'hardware-catalog.json'} & files, artifact
             assert not any(name.startswith('assets/branding/') for name in files), artifact
+        private = files & PRIVATE_DEVELOPMENT_FILES
+        assert not private, f'{artifact}: private development files: {sorted(private)}'
         for name in files:
             path = PurePosixPath(name)
             assert not set(path.parts) & {'work', 'design', 'outputs', 'generated', 'generati', '.git', '.aws', '.codex', '.agents', '.claude', '__pycache__'}, name

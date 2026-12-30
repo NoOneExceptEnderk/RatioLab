@@ -96,6 +96,11 @@ values. Disappeared automatic characteristics are not carried into a new sheet.
 Speed-only and preview/export interpolation changes do not require this review.
 Switching to another component never transfers its individual specifications.
 
+Interstage shaft sheets also require the saved automatic axial length to match
+the regenerated shaft at the sheet's displayed precision. If that length is
+missing or has changed, review and reapply the sheet before exporting. The new
+draft starts with blank limits, and reapplying archives the previous record.
+
 The optional top-level `component_sheets` field is preserved in JSON project
 save/open, desktop packages, the current browser import/save and headless MCP
 open/update/history/save. Browser and MCP preserve it without providing the

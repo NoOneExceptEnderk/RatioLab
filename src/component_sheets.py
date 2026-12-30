@@ -5,6 +5,7 @@
 Only existing construction metadata supplies automatic inspection dimensions.
 Limits are absolute values in mm, entered by the company; no pass/fail is inferred.
 """
+from collections import defaultdict
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -20,6 +21,10 @@ PART_FIELDS = dict(code='Part code', revision='Drawing revision', drawing='Drawi
     notes='Production notes')
 CHECK_FIELDS = ('id', 'label', 'nominal', 'unit', 'lower', 'upper', 'method', 'instrument', 'datum')
 MAX_CHECKS = 40
+MAX_ACTIVE_SHEETS = 500
+MAX_ARCHIVED_SHEETS = 500
+ARCHIVE_KIND = 'stage_chain_archive'
+ARCHIVE_PREFIX = f'["{ARCHIVE_KIND}",'
 
 
 def text(value):
@@ -50,8 +55,13 @@ def normalize(value=None):
         return {key: text(v) for key, v in obj.items()}
     company = fields(value['company'], COMPANY_FIELDS)
     components = value['components']
-    if not isinstance(components, dict) or len(components) > 500:
-        raise ValueError('Invalid component sheet collection (maximum 500).')
+    if not isinstance(components, dict) or len(components) > MAX_ACTIVE_SHEETS + MAX_ARCHIVED_SHEETS:
+        raise ValueError('Invalid component sheet collection (maximum 500 active and 500 archived).')
+    archived = sum(isinstance(key, str) and key.startswith(ARCHIVE_PREFIX) for key in components)
+    if archived > MAX_ARCHIVED_SHEETS:
+        raise ValueError('A project supports at most 500 archived component sheets.')
+    if len(components) - archived > MAX_ACTIVE_SHEETS:
+        raise ValueError('A project supports at most 500 active component sheets.')
     result = {}
     for key, record in components.items():
         text(key)
@@ -86,15 +96,145 @@ def component_key(design, index):
     return json.dumps([design.family, design.parts[index].name], ensure_ascii=False)
 
 
-def fingerprint(design, index):
+def _geometry_values(values, *, ignored=()):
     from motion import SPEED_KEYS
     from precise_numbers import SOURCE_KEY
+    skipped = SPEED_KEYS.union(ignored)
+    parameters = {k: v for k, v in values.items() if k not in skipped and k != SOURCE_KEY}
+    sources = {k: v for k, v in values.get(SOURCE_KEY, {}).items() if k not in skipped}
+    if sources:
+        parameters[SOURCE_KEY] = sources
+    return parameters
+
+
+def _chain_numbers(value):
+    """JS serializes integral doubles as integers. Keep exact source text intact."""
+    if isinstance(value, dict):
+        return {key: _chain_numbers(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_chain_numbers(item) for item in value]
+    if isinstance(value, float) and value.is_integer() and abs(value) < 2**53:
+        return int(value)
+    return value
+
+
+def fingerprint(design, index, *, legacy=False):
     component_key(design, index)
-    values = {k: v for k, v in design.values.items() if k not in SPEED_KEYS and k != SOURCE_KEY}
-    sources = {k: v for k, v in design.values.get(SOURCE_KEY, {}).items() if k not in SPEED_KEYS}
-    if sources:values[SOURCE_KEY] = sources
-    identity = dict(family=design.family, parameters=values, part=design.parts[index].name, position=index+1)
+    identity = dict(family=design.family, parameters=_geometry_values(design.values),
+                    part=design.parts[index].name, position=index+1)
+    if design.stages is not None:
+        identity['stages'] = [dict(stage, parameters=_geometry_values(stage['parameters']))
+                              for stage in design.stages]
+        if not legacy:
+            identity = _chain_numbers(identity)
+            for row in identity['stages']:
+                if isinstance(row['angle'], (int, float)) and abs(row['angle']) >= 2**53:
+                    row['angle'] = str(row['angle'])
     return hashlib.sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def _matches(design, index, record):
+    matches_fingerprint = (record['fingerprint'] == fingerprint(design, index) or
+                           design.stages is not None and record['fingerprint'] == fingerprint(design, index, legacy=True))
+    part = design.parts[index]
+    if not matches_fingerprint or part.bom_kind != 'interstage_shaft':
+        return matches_fingerprint
+    # The chain planner can change an emitted shaft's length without changing
+    # its authored stages, name or position in the assembly.
+    saved = next((row['nominal'] for row in record['checks'] if row['id'] == 'auto:width'), '')
+    current = next((row['nominal'] for row in automatic_checks(part) if row['id'] == 'auto:width'), None)
+    return bool(saved.strip()) and number(decimal(saved)) == current
+
+
+def upgrade_chain_sheets(design, metadata):
+    """Verify legacy records against the original JSON types before crossing JS."""
+    data = normalize(metadata)
+    if data and design.stages is not None:
+        for i in range(len(design.parts)):
+            record = data['components'].get(component_key(design, i))
+            if record and _matches(design, i, record):
+                record['fingerprint'] = fingerprint(design, i)
+    return data
+
+
+def _archive(components, key, record):
+    digest = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+    archive_key = json.dumps([ARCHIVE_KIND, key, digest], ensure_ascii=False)
+    if archive_key in components and components[archive_key] != record:
+        raise ValueError('Conflicting component sheet archive records.')
+    components[archive_key] = record
+
+
+def _sheet_stages(design):
+    if design.stages is None:
+        return [(design.family, design.values, range(len(design.parts)))]
+    return [(row['family'], params['values'], row['part_indices']) for row, params in
+            zip(design.analysis['stage_chain']['stages'], design.analysis['stage_parameters'], strict=True)]
+
+
+def _relative_parts(design, stage_index, indices):
+    parts = defaultdict(list)
+    prefix = f'S{stage_index+1}_'
+    for i in indices:
+        # Chain generation replaces the ordinary S1_ prefix, if present.
+        parts[design.parts[i].name.removeprefix(prefix)].append(i)
+    return parts
+
+
+def _stage_geometry(values):
+    from shaft_connections import field_active, field_port
+    ignored = {'input_torque', 'efficiency'}
+    ignored.update(key for key in values if field_port(key) and not field_active(key, values))
+    ignored.update(key for key in ('input_shaft_profile', 'output_shaft_profile')
+                   if values.get(key) == 'standard')
+    return _geometry_values(values, ignored=ignored)
+
+
+def remap_chain(before, after, old_to_new, metadata):
+    """Re-key proven child components; treat an ordinary design as one stage."""
+    data = normalize(metadata)
+    old_count = len(before.stages) if before.stages is not None else 1
+    new_count = len(after.stages) if after.stages is not None else 1
+    if not isinstance(old_to_new, (list, tuple)) or len(old_to_new) != old_count:
+        raise ValueError('A sheet remap requires a destination position for each source stage.')
+    indices = [i for i in old_to_new if i is not None]
+    if (any(type(i) is not int or not 0 <= i < new_count for i in indices)
+            or len(set(indices)) != len(indices)):
+        raise ValueError('Sheet remap destinations must be unique stage indices or null.')
+    if not data:
+        return data
+    if before.stages is not None and before.stages == after.stages and indices == list(range(old_count)):
+        return upgrade_chain_sheets(before, data)
+    positions = {component_key(before, i): i for i in range(len(before.parts))}
+    destination_keys = {component_key(after, i) for i in range(len(after.parts))}
+    old_rows, new_rows = _sheet_stages(before), _sheet_stages(after)
+    mapping = {}
+    for j, k in enumerate(old_to_new):
+        if k is None:
+            continue
+        old_family, old_values, old_parts = old_rows[j]
+        new_family, new_values, new_parts = new_rows[k]
+        if old_family != new_family or _stage_geometry(old_values) != _stage_geometry(new_values):
+            continue
+        destinations = _relative_parts(after, k, new_parts)
+        for name, sources in _relative_parts(before, j, old_parts).items():
+            targets = destinations.get(name, ())
+            if len(sources) == len(targets) == 1:
+                mapping[sources[0]] = targets[0]
+    components = {}
+    archives = []
+    for key, record in data['components'].items():
+        i = positions.get(key)
+        if i in mapping and _matches(before, i, record):
+            dest = mapping[i]
+            components[component_key(after, dest)] = dict(record, fingerprint=fingerprint(after, dest))
+        elif i is not None or key in destination_keys or key.startswith('["stage_chain",'):
+            archives.append((key, record))
+        else:
+            components[key] = record
+    for key, record in archives:
+        _archive(components, key, record)
+    return normalize(dict(data, components=components))
 
 
 def number(value):
@@ -135,7 +275,9 @@ def automatic_checks(part):
 def draft(design, index, metadata=None):
     metadata = normalize(metadata)
     old = metadata.get('components', {}).get(component_key(design, index))
-    current = fingerprint(design, index)
+    stale = bool(old and not _matches(design, index, old))
+    if stale and design.stages is not None:
+        old = None
     auto = automatic_checks(design.parts[index])
     saved = {r['id']: r for r in old['checks']} if old else {}
     checks = []
@@ -148,7 +290,7 @@ def draft(design, index, metadata=None):
         checks.append(row)
     checks += [deepcopy(r) for r in saved.values() if not r['id'].startswith('auto:')]
     return dict(company=deepcopy(metadata.get('company', {})), fields=deepcopy(old['fields']) if old else {},
-                checks=checks, stale=bool(old and old['fingerprint'] != current))
+                checks=checks, stale=stale)
 
 
 def apply(design, index, metadata, company, fields, checks):
@@ -164,15 +306,18 @@ def apply(design, index, metadata, company, fields, checks):
             for key in ('label', 'nominal', 'unit'):
                 row[key] = auto[row['id']][key]
             if auto[row['id']]['method']:row['method'] = auto[row['id']]['method']
-    result['components'][component_key(design, index)] = dict(
-        fingerprint=fingerprint(design, index), fields=deepcopy(fields), checks=checks)
+    key, current = component_key(design, index), fingerprint(design, index)
+    old = result['components'].get(key)
+    if old and design.stages is not None and not _matches(design, index, old):
+        _archive(result['components'], key, old)
+    result['components'][key] = dict(fingerprint=current, fields=deepcopy(fields), checks=checks)
     return normalize(result)
 
 
 def report(design, index, metadata, project_name='', document_revision=''):
     metadata = normalize(metadata)
     record = metadata.get('components', {}).get(component_key(design, index))
-    if record is None or record['fingerprint'] != fingerprint(design, index):
+    if record is None or not _matches(design, index, record):
         raise ValueError('Review and apply the component sheet for the current geometry before exporting.')
     part = design.parts[index]
     # Rebuild calculated values: saved JSON cannot override nominal dimensions.

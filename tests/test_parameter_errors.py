@@ -14,6 +14,74 @@ from rust_geometry import call, call_geometry
 
 
 class ParameterErrorTests(unittest.TestCase):
+    def test_reported_limits_match_the_message_and_respect_exclusive_bounds(self):
+        from field_correction import reported_targets
+        from math import nextafter, inf
+        limits = {'radius': dict(lower=10, upper=150, violation='lower'),
+                  'width': dict(lower=1, upper=40, violation='upper'),
+                  'gap': dict(upper=3, upper_exclusive=True),
+                  'pinion': dict(upper=60, upper_exclusive=True),
+                  'unresolved': dict(lower=1, upper=10)}
+        self.assertEqual(reported_targets(limits, {'pinion'}),
+                         {'radius':'10','width':'40','gap':str(nextafter(3, -inf)),'pinion':'59'})
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'webapp'))
+        from engine_bridge import dispatch
+        failed = json.loads(dispatch('generate',json.dumps(dict(family='parallel',parameters=dict(pinion=80,wheel=60)))))
+        self.assertEqual(failed['error']['corrections'],{'pinion':'59','wheel':'81'})
+
+    def test_boundary_checks_effective_assembly_and_preserves_other_parameters(self):
+        from field_correction import boundary
+        from geometry import get_specs
+        for family,key,raw,expected in [('cycloidal','width','80','40'), ('cycloidal','width','-1','1'),
+                                       ('planetary','bore','0','2'), ('parallel','pinion','85','59'),
+                                       ('parallel','wheel','3','22')]:
+            with self.subTest(family=family,key=key,raw=raw):
+                values = generate(family).values
+                original = dict(values)
+                bounds = next(s[3:5] for s in get_specs(family, values.get('variant')) if s[0] == key)
+                result = boundary(family, values, key, raw, bounds, integer=key in ('pinion','wheel'),
+                                  previous=values[key])
+                self.assertEqual(result, expected)
+                self.assertEqual(values, original)
+        values = generate('cycloidal').values
+        result = boundary('cycloidal',values,'eccentric','3',(.1,5),previous=values['eccentric'])
+        self.assertIsNotNone(result)
+        self.assertAlmostEqual(float(result),1.92,delta=.000002)
+        self.assertEqual(generate('cycloidal',dict(values,eccentric=float(result))).values['eccentric'],float(result))
+        self.assertIsNone(boundary('cycloidal', values, 'width', '1e', (1, 40)))
+        self.assertIsNone(boundary('cycloidal', values, 'width', '8.123456789', (1, 40)))
+
+    def test_one_field_search_checks_successive_constraints_and_can_fail_without_edits(self):
+        from copy import deepcopy
+        from field_correction import boundary
+        values = generate('cycloidal', {'radius':59}).values
+        draft = dict(values, radius=5)
+        for prior in (59, None):
+            with self.subTest(prior=prior):
+                fixed = boundary('cycloidal', draft, 'radius', '5', (10,150), previous=prior)
+                self.assertEqual(fixed, '30.4')
+                result = generate('cycloidal', dict(draft, radius=float(fixed)))
+                self.assertEqual(result.values, dict(values, radius=30.4))
+                self.assertEqual(draft['radius'], 5)
+        impossible = dict(generate('parallel').values, wheel=7, width=-1)
+        original = deepcopy(impossible)
+        self.assertIsNone(boundary('parallel', impossible, 'wheel', '7', (22,200), integer=True, previous=60))
+        self.assertEqual(impossible, original)
+
+    def test_search_deadline_keeps_only_a_value_already_accepted_by_the_generator(self):
+        from field_correction import boundary
+        values = generate('cycloidal', {'radius':59}).values
+        clock = 0
+        def finish_after_accepted_trial(*args, **kwargs):
+            nonlocal clock
+            model = generate(*args, **kwargs)
+            clock = 60
+            return model
+        with patch('geometry.generate', side_effect=finish_after_accepted_trial), \
+             patch('field_correction.monotonic', side_effect=lambda: clock):
+            self.assertEqual(boundary('cycloidal', dict(values, radius=5), 'radius', '5',
+                                      (10,150), previous=59), '59')
+
     def test_short_ui_messages_preserve_limits_and_all_nine_languages(self):
         from ui_language import catalog, translate
         for value,expected in [('11','Too large. Maximum: 10.'),('0','Too small. Minimum: 0.1.')]:

@@ -65,6 +65,9 @@ def representation(design, purpose):
 
 
 def project(design):
+    if design.stages is not None:
+        from stage_chain import project as chain_project
+        return chain_project(design)
     result = dict(format='solidcraft-riduttori/1', family=design.family, parameters=design.values)
     if settings(design):
         result['quality'] = settings(design)

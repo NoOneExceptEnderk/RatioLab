@@ -76,12 +76,17 @@ an already hosted static app.
 
 ## Use the workspace
 
-Motion keeps Input, Output and Fixed to frame roles distinct. Multi-member
-selectors use the full sidebar width, and each planetary stage remains
-independent. Wolfrom's fixed-member speeds remain available in **Motion details**.
+In **Motion**, choose the driving member of a pair. For a three-member
+mechanism, choose **Fixed member** followed by **Input**. The third
+member becomes the output. Older two-stage planetary projects retain
+separate selectors. [Mixed multistage](user-guide.md#mixed-multistage)
+uses fixed stage roles. View Wolfrom member speeds in **Motion details**.
+Toggle **Phase dimples** and **Phase lines** under **Display options**.
 
-Choose a family/construction, edit Dimensions, Motion and Assembly, and inspect
-the live model. Precise numeric fields accept decimal points or commas. Confirm
+The catalog and both combination searches offer single-stage models.
+Use **Manage stages** to build a transmission. Both cycloidal disc options
+are single-stage constructions. Edit Dimensions, Motion and Assembly to
+inspect the live model. Precise numeric fields accept decimal points or commas. Confirm
 an empty model field to search for a compatible minimum. Malformed numbers
 remain visible and block exports until valid. Orbit, zoom,
 Fit, animation, exploded/section views and component selection are available.
@@ -103,12 +108,15 @@ beside each field controls its increment. **PDF sheets…** edits the selected
 component's production and inspection plan and downloads the two PDFs and sheet
 data in one archive.
 The results band sits above two rows of motion controls. The first has **Play**,
-**Initial pose**, the phase slider and **I/O**. The second has the progressive
-input RPM slider and the exact speed field. The playback multiplier is available
-under **Motion → Motion details** and controls preview animation speed.
+**Initial pose**, the phase slider and **I/O**. The second has a linear
+0–1,000 rpm slider and a circular arrow to reverse the input. Type a signed
+speed up to 100,000 rpm in the numeric field. Above 1,000 rpm the slider
+stays at the right edge while the model uses the full speed.
+Preview playback follows the applied project RPM.
 Scrubbing phase pauses the preview without editing project parameters or export
 geometry; a reference turn is not necessarily a complete assembly cycle. Rack
-travel remains finite. Hover over parameters for adjacent help; the information
+travel remains finite. **Motion** shows the remaining travel in each
+direction. Hover over parameters for adjacent help; the information
 button and F1 also open it. The pointer can enter the guide, and leaving both
 guide and parameter dismisses it. Original schematics can be expanded.
 CAD connections and native updates remain desktop features.
@@ -123,12 +131,36 @@ While dragging the RPM slider, the number previews your choice and the model
 keeps its applied speed. Releasing the pointer or adjustment key applies the
 final RPM once, as one Undo step. Save/Export confirms a pending slider choice.
 
-Save/Open use desktop-compatible JSON; Save As and exports prepare browser
-downloads instead of native destination dialogs. Full and selected components
-can be exported as STEP/STL/SVG/DXF; complete packages include the preview PNG,
+The browser opens and saves **JSON** projects. To bring a desktop `.rtlb`
+project into the browser, choose **File → Save As…** on desktop and end the
+new filename with `.json`. In the browser, choose **File → Open project…**
+and select that copy. **Save As…** and exports prepare browser downloads.
+You can export full assemblies or selected components as STEP/STL/SVG/DXF;
+complete packages include the preview PNG,
 reports and a checksum inventory. Keep downloaded JSON files: recent projects
 and unsaved draft recovery are local to this browser/origin, and private browsing
 or cleared site data can remove them. Undo/Redo preserve document edits.
+
+To [combine stages](user-guide.md#combine-stages), start from a compatible
+single reducer with rotary input and output. Choose **Add stage**
+in the model catalog. Drag cards or select a card and press an arrow;
+on phones the order runs from top to bottom. Confirm the order or press
+Escape to cancel. **Manage stages** at the bottom right of the viewer opens
+the stage cards, order, neighbour visibility and placement controls. Select
+a card and choose **Edit selected stage** for local results or **Assembly
+view** for totals. The speed control always drives the first stage.
+Drag the assembly dot to rotate, hold Shift for free rotation or press Esc
+to cancel. Press Enter on the dot to type an exact angle. The snap setting
+and increment (default 15°) are browser preferences. Close inspection tools
+before clicking a part to return to detail.
+
+Ordered projects use `ratiolab-stage-chain/1`. Open them in a desktop or
+browser build with the stage composer. They retain up to four independent
+models, exact decimal inputs, angles, surface settings and component sheets.
+Camera, stage selection, neighbour visibility and the reference grid are
+view-only. Ordinary projects, including Mixed multistage, still use
+`solidcraft-riduttori/1`. Browser mesh and memory limits apply to the
+whole transmission.
 
 The export dialog starts with **Complete assembly**, matching desktop. Choose
 **Selected components** explicitly and review its count and source indices/names;
@@ -165,8 +197,12 @@ with separate preview/export thresholds and model-specific error bounds. Unknown
 complete bounds are explicit. These describe approximation, not elastic
 deformation, manufacturing tolerances or file-conversion accuracy.
 
-Tools include component surface measurements, theoretical gear metrology,
-finite combination search, discrete interference and working-backlash proposals.
+In the browser, **Tools** includes surface measurements, theoretical gear
+metrology, discrete interference checks and working-backlash proposals.
+**Calculation report** and **Model notes** open separate dialogs. Use the
+desktop app for the chapter reader and **Axes and bores** measurement mode.
+For quick or advanced search, open **Find combinations…** below the model selector.
+
 **Tools → Bill of materials** pairs the additional component table with the
 current model in an independent 3D view. Click a row or a component to select
 it in both views. Selected parts appear opaque in the assembled model, even

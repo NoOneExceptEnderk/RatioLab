@@ -106,10 +106,11 @@ coupling in CAD. No ISO fit-class or complete-assembly conformity is claimed.
 
 ## Planetary paired internal contact
 
-All five planetary variants use the same paired internal construction, including
-each distinct stage of a two-stage model. The ring addendum is derived from the
-actual mating planet's involute start, and the ring blend is kept outside the
-planet's radial reach. Reports expose the significant ring-tip shortening and
+The conventional planetary variants and the planetary stages of
+[Mixed multistage](mixed.md) use the same paired internal construction.
+The ring addendum is derived from the actual mating planet's involute start,
+and the ring blend is kept outside the planet's radial reach.
+Reports expose the significant ring-tip shortening and
 the continuous transverse polygon clearance status. See the [construction,
 equations, numerical verification and limits](calculations.md#paired-planetary-rings).
 
@@ -129,6 +130,30 @@ backlash, touching boundaries or exhausted verification limits remain unresolved
 a detected proper polygon collision rejects generation. The ring remains a
 nominal involute/tangent construction, not a pinion-cutter envelope or a claim of
 manufacturing readiness, strength or load sharing.
+
+## Optional construction presets
+
+**Assembly → Construction preset** reshapes selected bodies in ordinary
+models. Standard retains the original construction. Mixed selects a carrier
+or driven wheel separately for each stage.
+
+| Family | Bodies and examples |
+|---|---|
+| Planetary | Carrier: single disc, cage, straight arms, lobed, skeleton or split cage |
+| Spur, helical and parallel | Gear or driven wheel: single/double hub, webbed, perforated or spoked; compound parallel stages exclude the double hub |
+| Double helical | Webbed or reinforced-web gear |
+| Internal and strain wave | Backing of the internal ring or rigid circular spline; the strain-wave flexspline is unchanged |
+| Cycloidal and Wolfrom | Cycloidal pin flange or two-sided pin support; Wolfrom carrier or cage with ring output |
+| Differential | Cage or windowed carrier for the open construction; incompatible with the built-in split carrier |
+| Worm, bevel, hypoid and face | Wheel bodies and mounting interfaces, including separate rim and hub on supported worm and hypoid designs; hypoid also offers an integral pinion shaft |
+| Rack | Through bores or counterbores below the roots, or a hub on the pinion; no tapped option |
+
+Presets keep the existing tooth geometry and drive ratios. Some choices
+require more material or room around the seats; incompatible automatic
+machining or shaft supports may be rejected. Holes, pilots, pads and bearing
+envelopes are nominal geometry and do not specify standardized fits, thread
+geometry, fastener selection or load capacity. Nonstandard presets are outside
+the direct mathematical CAD recipe; export the generated solids for CAD.
 
 ## Cylindrical worm: ZA and ZI
 

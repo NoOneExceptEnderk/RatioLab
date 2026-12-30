@@ -127,7 +127,43 @@ for _stage in (2, 3):
         'All three share one rigid shaft speed. The connecting hub must remain below both tooth-root radii; fits and torque transfer are defined in CAD.', 'text')
 COMMON['hub_wall'] = H('Connecting hub wall · mm', 'Radial material around the intermediate compound bore.', 'Hub outside radius = shaft radius + wall. The hub bridges the axial gap and must fit below both adjacent gear roots.', 'text')
 
+_MIXED_FIELDS = {
+    'kind': H('Stage type', 'Choose a planetary stage or an external parallel-axis spur pair.',
+              'A fixed-ring planetary keeps the output coaxial. A parallel pair offsets the output and reverses rotation.', 'text'),
+    'body': H('Stage construction', 'Shape of the planetary carrier or parallel wheel body.',
+              'Changes the solid around the shaft and supports without changing the tooth ratio.', 'text'),
+    'module': H('Spur module · mm', 'Tooth size shared by all gears in this stage.',
+                'Pitch diameter equals module times tooth count. Increasing module spreads the gear centres apart.', 'text'),
+    'sun': H('Sun teeth', 'Tooth count of the driving sun in a fixed-ring planetary stage.',
+             'The ring has sun teeth plus twice the planet teeth. The carrier drives the output.', 'text'),
+    'planet': H('Planet teeth', 'Tooth count of each gear orbiting the sun.',
+                'Each extra tooth adds two ring teeth and increases reduction at fixed sun count.', 'text'),
+    'planets': H('Planet count', 'Number of equally spaced gears on the carrier.',
+                 'Sun and ring teeth together must divide evenly by this count. Adjacent planets must clear each other.', 'text'),
+    'pinion': H('Pinion teeth', 'Tooth count of the driving spur gear.',
+                'More pinion teeth increase wheel speed magnitude and centre distance at fixed module and wheel count.', 'text'),
+    'wheel': H('Wheel teeth', 'Tooth count of the driven spur gear.',
+               'The wheel turns opposite the pinion. Signed ratio = −wheel teeth / pinion teeth.', 'text'),
+    'angle': H('Wheel direction · degrees', 'Angle from world +X to the line from pinion to wheel, positive about +Z.',
+               'At 90° the wheel lies along +Y from the pinion. The next stage starts on the wheel axis.', 'text'),
+    'spacing': H('Minimum axial spacing · mm', 'Minimum distance along +Z from the preceding stage datum plane.',
+                 'The first stage starts at zero. Later stages move farther apart if needed to leave 0.5 mm between their envelopes.', 'text'),
+    'link': H('Incoming shaft', 'Solid or hollow shaft joining the previous output to this stage’s sun or pinion.',
+              'Both ends share the same axis and signed speed. A hollow shaft has half its outer diameter as bore diameter.', 'text'),
+}
+_MIXED_HELP = {
+    f'{field}{stage}': replace(item, title=f'{item.title} · stage {stage}')
+    for stage in range(1, 5) for field, item in _MIXED_FIELDS.items()
+    if stage > 1 or field != 'link'
+}
+_MIXED_HELP['stage_count'] = H('Stage count', 'Number of active stages in the train (1–4).',
+                               'Each output drives the next input. The last active stage supplies the final output.', 'text')
+_MIXED_HELP['input_rpm'] = H('Train input speed · rpm', 'Signed speed of the first sun or pinion about +Z.',
+                             'Negative input reverses the train and zero stops it. Each parallel pair reverses direction; planetary stages preserve it.', 'text')
+
 OPTIONS = {
+    'construction_preset': H('Construction preset', 'Body design for the selected mechanism.',
+                             'Standard retains the original geometry. Other presets change the solid shape while preserving the motion ratio.', 'text'),
     'variant': H('Construction variant', 'Selects the current family’s geometric construction.', 'Available variants change the applicable controls. Dimensions remain subject to the selected construction’s checks.', 'section'),
     'double_style': H('Double helix construction', 'Joined uses two opposing helices meeting at the centre; separated adds a central groove.', 'The total width contains both halves and any groove. Each active half has width (width − gap) / 2.', 'helix', 'opposing hands'),
     'configuration': H('Differential configuration', 'Wrist uses two independent side inputs; classic uses a carrier input and two side outputs.', 'Classic exposes a prescribed side-speed difference and spider support dimensions. The configuration changes which shafts are inputs and outputs.', 'bevel'),
@@ -145,8 +181,8 @@ OPTIONS = {
     'hardware_keys': H('Compatible keys and keyways', 'Adds supported parallel keys and matching shaft/hub keyways.', 'Requires a compatible nominal diameter and enough axial and radial material. External mating hubs may remain outside the generated assembly.', 'section'),
     'hardware_bolts': H('Flange screws, nuts and holes', 'Adds the supported flange fastening pattern and standard hardware.', 'Availability depends on the assembly. The fixed-axis parallel and internal pairs do not provide this automatic bolt pattern.', 'bore'),
     'hardware_shims': H('Shims and spacers', 'Adds supported catalog shims and geometric spacers around shaft supports.', 'Changes the axial support stack without changing tooth count or ideal transmission ratio.', 'section'),
-    'io_scheme': H('Drive connections', 'Select the driven member and output member; the remaining third member is fixed to the frame.', 'Changing roles changes speeds, signs and interfaces. Some pairs support changing the driving member.', 'motion'),
-    'io_scheme2': H('Drive connections · stage 2', 'Select stage 2 input and output, with the third member fixed.', 'Stage 1 output drives stage 2 input. The total signed ratio combines both selected stage arrangements.', 'motion'),
+    'io_scheme': H('Drive connections', 'Choose the fixed member, then the input. The remaining member is the output.', 'Changing roles changes speeds, signs and interfaces. Some pairs support changing the driving member.', 'motion'),
+    'io_scheme2': H('Drive connections · stage 2', 'Choose the fixed member, then the input. The remaining member is the output.', 'Stage 1 output drives stage 2 input. The total signed ratio combines both selected stage arrangements.', 'motion'),
 }
 
 COMMON['rack_teeth'] = H('Rack teeth','Number of complete teeth along the finite rack.','Sets nominal toothed length; untoothed end lands also accommodate helical sweep. Short racks without a complete safe stroke are refused.','rack','Lteeth = N π mn / cos β')
@@ -179,7 +215,7 @@ SHAFT_CONNECTION_HELP = {
 }
 
 
-def lookup(family, key, values=None):
+def lookup(family, key, values=None, *, placed=False):
     """Resolve a known control without silently inventing a generic fallback."""
     values = values or {}
     from shaft_connections import field_port
@@ -196,6 +232,8 @@ def lookup(family, key, values=None):
     if tip_key == 'semitopping_angle_deg':
         return H('Semitopping angle · degrees', 'Pressure angle of the virtual semitopping ramp in the normal rack plane.',
                  'Must exceed the normal working pressure angle when semitopping is enabled. This is a generating-ramp angle, not a bevel measured on an axial end face.', 'pitch', 'αK > αn')
+    if family == 'planetary' and key in _MIXED_HELP and (values.get('variant') == 'mixed' or key not in COMMON):
+        return _MIXED_HELP[key]
     result = COMMON[key] if key in COMMON else OPTIONS[key]
     if family == 'face':
         changes={
@@ -334,10 +372,7 @@ def lookup(family, key, values=None):
         }
         result = replace(result, meaning=meanings[key], effect='Applies to both opposing side outputs. The output-connection option selects drilled flange, solid shaft or hollow shaft geometry.')
     if key == 'io_scheme':
-        members = {'planetary': 'sun, carrier and ring', 'cycloidal': 'eccentric shaft, pin flange and ring / housing', 'harmonic': 'wave generator, flexible gear and rigid ring'}
-        if family in members:
-            result = replace(result, meaning='Assign input and output among the '+members[family]+'. The remaining member is fixed to the frame.')
-        elif family == 'worm':
+        if family == 'worm':
             result = H('Worm drive connections', 'The worm drives the wheel.', 'The speed ratio follows the worm starts, wheel tooth count and thread hand.', 'worm')
         elif family in ('parallel', 'internal', 'bevel', 'hypoid'):
             result = replace(result, meaning='Choose which of the two meshing members is the input and which is the output.', effect='Reversing the roles changes the speed ratio and driving interface. There is no third fixed member.')
@@ -350,11 +385,11 @@ def lookup(family, key, values=None):
     if key == 'variant':
         descriptions = {
             'double': 'Joined helices meet at the centre; separated helices leave an axial groove.',
-            'planetary': 'Choose spur, helical or opposing double helices, with one stage or two stages in cascade. Each stage has a sun, planets and a ring.',
+            'planetary': 'Choose spur, helical or double-helical teeth for this stage.',
             'cycloidal': 'Single uses one orbiting disc; dual uses two equal discs on opposing eccentric phases with a separate axial spacing.',
             'harmonic': 'Cup and flat cup have an end diaphragm; hat has an external flange. Body length and the generated flexible/ring geometry remain explicit controls.',
             'worm': 'ZA uses straight axial screw flanks. ZI uses a transverse involute screw profile. The wheel is generated from the matching selected screw.',
-            'parallel': 'One, two or three stages with spur, helical or double-helical teeth. Compound pairs occupy separate axial levels with adjustable planar centre-line turns and independent stage dimensions.',
+            'parallel': 'Choose spur, helical or double-helical teeth for this stage.',
             'internal': 'Spur, helical or double-helical pinion inside a ring with fixed parallel axes. The ring tooth count must exceed the pinion count.',
             'differential': 'Straight bevel uses straight cone traces; spiral bevel uses a curved trace with separate angle and local hand controls.',
         }
@@ -371,6 +406,18 @@ def lookup(family, key, values=None):
             result = H('Nonmating envelope clearance · mm', 'Minimum separation required between conservative swept cylinders of unrelated components.', 'This is a layout exclusion margin, separate from tooth backlash and nominal bore fits. Mating meshes retain their existing contact checks.', 'text')
         elif key == 'io_scheme':
             result = H('End-shaft input / output', 'Choose the first or last shaft as the driving port.', 'All intermediate shaft speeds are derived through the same rigid compound train. Swapping ends inverts the total signed ratio.', 'text')
+    if placed:
+        if key == 'input_rpm':
+            return H('Global input speed', 'Signed input RPM at the first stage, about its local input axis.',
+                     'Signs about local shaft axes', 'text')
+        if family in ('bevel', 'hypoid', 'face'):
+            axes = 'Positive rotation: pinion about local +X, wheel about local +Z.'
+            if key == 'io_scheme':
+                result = replace(result, effect=axes)
+            elif key == 'offset':
+                result = replace(result, meaning='90° shaft directions · offset along local Y')
+            elif 'world ' in result.meaning:
+                result = replace(result, meaning=axes)
     return result
 
 
@@ -378,15 +425,22 @@ def coverage_rows():
     """Explicit family/variant matrix; includes conditional catalog/print fields."""
     from geometry import FAMILIES, VARIANTS, get_specs
     from catalog import SUPPORTED
+    from construction_presets import choices
     rows = []
     for family in FAMILIES:
         for variant in VARIANTS.get(family, {None: 'Standard'}):
             keys = {s[0] for s in get_specs(family, variant)}
             options = {'variant'} if family in VARIANTS else set()
+            mixed = family == 'planetary' and variant == 'mixed'
+            if mixed:
+                options.update(f'{field}{n}' for field in ('kind', 'body') for n in range(1, 5))
+                options.update(('link2', 'link3', 'link4'))
+            elif len(choices(family, variant)) > 1:
+                options.add('construction_preset')
             if family in SUPPORTED:
                 keys.update(('shoulder', 'seat_allowance', 'shaft_allowance'))
                 options.update(('bearing_mode', 'bearing', 'fit', 'hardware_mode', 'hardware_screw', 'hardware_shim', 'hardware_retaining', 'hardware_keys', 'hardware_bolts', 'hardware_shims'))
-            if family in ('planetary', 'cycloidal', 'harmonic', 'worm', 'parallel', 'internal', 'wolfrom', 'bevel', 'hypoid', 'face'):
+            if not mixed and family in ('planetary', 'cycloidal', 'harmonic', 'worm', 'parallel', 'internal', 'wolfrom', 'bevel', 'hypoid', 'face'):
                 options.add('io_scheme')
             if family == 'planetary' and variant in ('two_stage', 'two_stage_double'):
                 options.add('io_scheme2')
@@ -400,6 +454,8 @@ def coverage_rows():
             from tooth_tips import specs as tip_specs
             tip_keys={s[0] for s in tip_specs(family,variant)}
             from shaft_connections import field_port
+            if mixed:
+                all_keys = all_keys.difference(_MIXED_HELP)
             missing = sorted(k for k in all_keys if k not in COMMON and k not in OPTIONS and k not in tip_keys and not field_port(k))
             rows.append(dict(family=family, variant=variant or 'standard', parameters=sorted(keys), options=sorted(options), missing=missing))
     return rows

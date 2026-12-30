@@ -3,7 +3,7 @@
 //! Column-major nominal poses: radians, world millimetres, Rodrigues rotation.
 use crate::precision::Result;
 use crate::profiles::n;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 type P = [f64; 3];
 type M = [f64; 16];
@@ -29,6 +29,21 @@ fn bounded_coordinate(value: f64, limits: Option<[f64; 2]>) -> Result<f64> {
 fn read<X: serde::de::DeserializeOwned>(a: &Value, key: &str) -> Result<X> {
     serde_json::from_value(a[key].clone()).map_err(|_| format!("Invalid affine {key}"))
 }
+
+/// Keep the public `kind` field while letting Serde read each variant's
+/// numeric fields directly. Internally tagged deserialization buffers them
+/// with `deserialize_any`, which can expose a JSON number as a map when its
+/// decimal spelling differs from Rust's canonical formatting.
+pub(crate) fn read_motion_record<T: DeserializeOwned>(record: Value) -> Result<T> {
+    let Value::Object(mut fields) = record else {
+        return Err("Expected a motion record object.".into());
+    };
+    let Some(Value::String(kind)) = fields.remove("kind") else {
+        return Err("Expected a motion record kind.".into());
+    };
+    let tagged = Value::Object([(kind, Value::Object(fields))].into_iter().collect());
+    serde_json::from_value(tagged).map_err(|e| e.to_string())
+}
 fn multiply(a: M, b: M) -> M {
     std::array::from_fn(|i| {
         let c = i / 4;
@@ -36,7 +51,7 @@ fn multiply(a: M, b: M) -> M {
         (0..4).map(|k| a[4 * k + r] * b[4 * c + k]).sum()
     })
 }
-fn rotation(angle: f64, axis: P, pivot: P) -> Result<M> {
+pub(crate) fn rotation(angle: f64, axis: P, pivot: P) -> Result<M> {
     let length = axis.iter().map(|x| x * x).sum::<f64>().sqrt();
     if !length.is_finite() || length == 0. {
         return Err("Rotation requires a finite nonzero axis".into());
@@ -70,8 +85,28 @@ pub(crate) fn transform(m: M, p: P) -> P {
     std::array::from_fn(|i| (0..3).map(|j| m[4 * j + i] * p[j]).sum::<f64>() + m[12 + i])
 }
 
+/// Orbit an absolute centre about `pivot`: translate by the rotated
+/// (center − pivot) offset and spin about the absolute centre itself.
+/// A zero pivot reproduces the historic orbit about the world origin.
+fn orbital_matrix(spin: f64, orbit: f64, center: [f64; 2], pivot: [f64; 2]) -> Result<M> {
+    let [x, y] = center;
+    if [x, y, pivot[0], pivot[1]].iter().any(|v| !v.is_finite()) {
+        return Err("Nonfinite orbital coordinates".into());
+    }
+    let dx = x - pivot[0];
+    let dy = y - pivot[1];
+    let mut shift = IDENTITY;
+    shift[12] = dx * orbit.cos() - dy * orbit.sin() - dx;
+    shift[13] = dx * orbit.sin() + dy * orbit.cos() - dy;
+    let matrix = multiply(shift, rotation(spin, [0., 0., 1.], [x, y, 0.])?);
+    if matrix.iter().any(|value| !value.is_finite()) {
+        return Err("Nonfinite pose coordinates".into());
+    }
+    Ok(matrix)
+}
+
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 enum Pose {
     Rotation {
         rate: f64,
@@ -94,6 +129,19 @@ enum Pose {
         orbit_rate: f64,
         orbit_offset: f64,
         center: [f64; 2],
+        /// Orbit centre in absolute world coordinates; default [0, 0] keeps
+        /// the historic orbit about the world origin.
+        #[serde(default)]
+        pivot_xy: [f64; 2],
+    },
+    Orbital3d {
+        spin_rate: f64,
+        spin_offset: f64,
+        orbit_rate: f64,
+        orbit_offset: f64,
+        axis: P,
+        center: P,
+        pivot: P,
     },
     Differential {
         carrier_rate: f64,
@@ -137,17 +185,29 @@ impl Pose {
                 spin_offset,
                 orbit_rate,
                 orbit_offset,
-                center: [x, y],
-            } => {
-                let orbit = orbit_rate * phase + orbit_offset;
-                let mut shift = IDENTITY;
-                shift[12] = x * orbit.cos() - y * orbit.sin() - x;
-                shift[13] = x * orbit.sin() + y * orbit.cos() - y;
-                multiply(
-                    shift,
-                    rotation(spin_rate * phase + spin_offset, [0., 0., 1.], [x, y, 0.])?,
-                )
-            }
+                center,
+                pivot_xy,
+            } => orbital_matrix(
+                spin_rate * phase + spin_offset,
+                orbit_rate * phase + orbit_offset,
+                center,
+                pivot_xy,
+            )?,
+            Pose::Orbital3d {
+                spin_rate,
+                spin_offset,
+                orbit_rate,
+                orbit_offset,
+                axis,
+                center,
+                pivot,
+            } => crate::stage_chain::orbit(
+                spin_rate * phase + spin_offset,
+                orbit_rate * phase + orbit_offset,
+                axis,
+                center,
+                pivot,
+            )?,
             Pose::Differential {
                 carrier_rate,
                 carrier_offset,
@@ -174,9 +234,7 @@ pub fn poses(a: &Value) -> Result<Vec<M>> {
     rows.iter()
         .map(|row| {
             crate::protocol::control_check()?;
-            Pose::deserialize(row)
-                .map_err(|e| e.to_string())?
-                .matrix(phase)
+            read_motion_record::<Pose>(row.clone())?.matrix(phase)
         })
         .collect()
 }
@@ -210,16 +268,105 @@ pub fn call(op: &str, a: &Value) -> Result<Value> {
         }
         "affine_orbital" => {
             let center: [f64; 2] = read(a, "center")?;
-            let [x, y] = center;
-            let orbit = n(a, "orbit", 0.)?;
-            let mut shift = IDENTITY;
-            shift[12] = x * orbit.cos() - y * orbit.sin() - x;
-            shift[13] = x * orbit.sin() + y * orbit.cos() - y;
-            json!(multiply(
-                shift,
-                rotation(n(a, "spin", 0.)?, [0., 0., 1.], [x, y, 0.])?
-            ))
+            let pivot: [f64; 2] = match a.get("pivot_xy") {
+                None => [0.; 2],
+                Some(_) => serde_json::from_value(a["pivot_xy"].clone())
+                    .map_err(|_| "Invalid affine pivot_xy".to_string())?,
+            };
+            json!(orbital_matrix(
+                n(a, "spin", 0.)?,
+                n(a, "orbit", 0.)?,
+                center,
+                pivot
+            )?)
         }
         _ => return Err(format!("Unknown affine operation {op}")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn close(a: &M, b: &M) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-12)
+    }
+
+    fn batched(pose: Value, phase: f64) -> M {
+        poses(&json!({"phase": phase, "poses": [pose]}))
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+    }
+
+    #[test]
+    fn orbital_rejects_nonfinite_composed_matrix() {
+        let result = call(
+            "affine_orbital",
+            &json!({"spin":0., "orbit":1., "center":[1e308,0.], "pivot_xy":[-1e308,0.]}),
+        );
+        assert!(result.unwrap_err().contains("Nonfinite pose coordinates"));
+    }
+
+    /// A nonzero pivot orbits the centre about the pivot while the spin stays
+    /// about the absolute centre: centre [7,3], pivot [5,3], spin and orbit
+    /// at pi/2 move the centre to [5,5].
+    #[test]
+    fn orbital_pivot_shifts_the_orbit_about_the_pivot() {
+        let pose = json!({"kind":"orbital","spin_rate":std::f64::consts::FRAC_PI_2,
+            "spin_offset":0.,"orbit_rate":std::f64::consts::FRAC_PI_2,"orbit_offset":0.,
+            "center":[7.,3.],"pivot_xy":[5.,3.]});
+        let m = batched(pose, 1.);
+        let q = transform(m, [7., 3., 0.]);
+        assert!(
+            (q[0] - 5.).abs() < 1e-12 && (q[1] - 5.).abs() < 1e-12 && q[2].abs() < 1e-12,
+            "{q:?}"
+        );
+        // Spin about the absolute centre: a point one millimetre +X of the
+        // centre ends one millimetre +Y of the moved centre.
+        let r = transform(m, [8., 3., 0.]);
+        assert!(
+            (r[0] - 5.).abs() < 1e-12 && (r[1] - 6.).abs() < 1e-12,
+            "{r:?}"
+        );
+        // The standalone operation shares this calculation.
+        let direct: M = serde_json::from_value(
+            call(
+                "affine_orbital",
+                &json!(
+            {"spin":std::f64::consts::FRAC_PI_2,"orbit":std::f64::consts::FRAC_PI_2,
+             "center":[7.,3.],"pivot_xy":[5.,3.]}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(close(&m, &direct));
+    }
+
+    /// Old requests carry no pivot_xy: the orbit stays about the world origin.
+    #[test]
+    fn orbital_default_pivot_keeps_the_world_origin_orbit() {
+        let pose = json!({"kind":"orbital","spin_rate":std::f64::consts::FRAC_PI_2,
+            "spin_offset":0.,"orbit_rate":std::f64::consts::FRAC_PI_2,"orbit_offset":0.,
+            "center":[7.,3.]});
+        let m = batched(pose, 1.);
+        let q = transform(m, [7., 3., 0.]);
+        assert!(
+            (q[0] + 3.).abs() < 1e-12 && (q[1] - 7.).abs() < 1e-12,
+            "{q:?}"
+        );
+        let legacy: M = serde_json::from_value(
+            call(
+                "affine_orbital",
+                &json!(
+            {"spin":std::f64::consts::FRAC_PI_2,"orbit":std::f64::consts::FRAC_PI_2,
+             "center":[7.,3.]}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(close(&m, &legacy));
+    }
 }

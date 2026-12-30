@@ -4,8 +4,8 @@
 import {normalizeThemes,themeDefaults} from './themes.js';
 import {normalizeShortcuts,MOUSE_PROFILES} from './controls.js';
 export const PREFERENCES_KEY = 'ratiolab.web.preferences.v1';
-export const DEFAULTS = Object.freeze({theme:'dark', language:'en', text_scale:1, hover_help:true,
-  zoom_speed:1, rotation_speed:1, invert_zoom:false,mouse_navigation:'ratiolab',
+export const DEFAULTS = Object.freeze({theme:'dark', language:'en', text_scale:1, hover_help:true, animations:'on',
+  zoom_speed:1, rotation_speed:1, invert_zoom:false,mouse_navigation:'ratiolab',stage_snap:true,stage_increment:15,
   theme_customizations:themeDefaults(),keyboard_shortcuts:normalizeShortcuts(null),tooth_tip_steps:{},parameter_width:230,
   mcp_client_config:{command:'',workspace:''}});
 
@@ -14,6 +14,14 @@ export function normalizePreferences(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return result;
   for (const [key,fallback] of Object.entries(DEFAULTS).filter(([key])=>!['mouse_navigation','theme_customizations','keyboard_shortcuts','tooth_tip_steps','parameter_width','mcp_client_config'].includes(key))) {
     const value = data[key];
+    if (key === 'stage_increment') {
+      if (Number.isFinite(value) && value>0 && value<=360) result[key]=value;
+      continue;
+    }
+    if (key === 'animations') {
+      if (['on','off','system'].includes(value)) result[key] = value;
+      continue;
+    }
     if (typeof fallback === 'string' ?
       typeof value === 'string' && (key === 'theme' ? ['dark','light'] : ['en','it','es','fr','de','pt','ru','zh-CN','ta']).includes(value) :
       typeof fallback === 'boolean' ? typeof value === 'boolean' :

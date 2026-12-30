@@ -38,6 +38,28 @@ class QolGuiTests(unittest.TestCase):
         a.undo_project();self.settled(a);self.assertEqual(a.design.values['module'],2)
         a.redo_project();self.settled(a);self.assertEqual(a.design.values['module'],.302326)
 
+    def test_slow_minimum_search_does_not_leave_a_blank_undo_step(self):
+        from unittest.mock import patch
+        a = self.launch()
+        self.load(a, 'spur')
+        field = a.inputs['module']
+        field.grab_focus()
+        # Advance only the history clock while GTK and the worker run normally.
+        with patch('project_document.time') as clock:
+            clock.monotonic.return_value = 10
+            field.set_text('')
+            field.emit('activate')
+            clock.monotonic.return_value = 12
+            self.assertTrue(wait_until(lambda: field.get_text() == '0.302326' and not a.pending))
+        a.undo_project()
+        self.settled(a)
+        self.assertIsNotNone(a.design, a.inputs['module'].get_text())
+        self.assertEqual(a.design.values['module'], 2)
+        self.assertFalse(a.document.dirty)
+        a.redo_project()
+        self.settled(a)
+        self.assertEqual(a.design.values['module'], .302326)
+
     def test_focus_loss_commit_and_field_switch_keep_manual_tooth_camera(self):
         a=self.launch();self.load(a,'spur')
         a.geometry_group_boxes['tooth_tips_']._section.set_expanded(True)

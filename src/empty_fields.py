@@ -151,4 +151,4 @@ class Controller:
         from gui_workflow import _set_explicit_numeric_text
         self.pending.difference_update(result)
         for key,text in result.items():_set_explicit_numeric_text(self.app.inputs[key],text)
-        self.app.changed(self.app.inputs[next(iter(result))])
+        self.app.changed(self.app.inputs[next(iter(result))],complete_group=len(result)==1)

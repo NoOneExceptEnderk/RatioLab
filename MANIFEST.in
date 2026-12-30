@@ -11,9 +11,10 @@ recursive-include tests test_*.py *.mjs
 recursive-include webapp *.py *.js *.css *.html *.json *.txt
 include webapp/notices/*
 include build-support/ratiolab_build.py
-include assets/screenshots/*.png
+include assets/screenshots/*.png assets/screenshots/ratiolab-banner.gif
 include assets/diagrams/*.png
 include scripts/*.py scripts/*.sh scripts/*.ps1 scripts/*.iss
+exclude scripts/check-development.py tests/test_development_checks.py
 include .github/workflows/portable.yml .github/workflows/installers.yml
 recursive-include packaging *.py *.spec *.conf *.txt *.json *.ttf *.ttc *.ico *.icns
 include examples/*.config.json

@@ -18,6 +18,8 @@ def kernel_part(p):
         'axis_x','double','gap','core_radius','internal','stations','mesh','frame','alternate_diagonal','surface_tolerance_mm')}
     if p.fixed_first_bore:
         result['fixed_first_bore'] = True
+    if p.end_recess:
+        result['end_recess'] = p.end_recess
     return result
 
 
