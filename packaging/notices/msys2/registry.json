@@ -79,6 +79,29 @@
       "source_recipe_file": "gst-plugins-bad-1.28.9-2/PKGBUILD.txt"
     },
     {
+      "name": "mingw-w64-ucrt-x86_64-gst-plugins-bad-libs",
+      "version": "1.28.10-3",
+      "license_declarations": [
+        "spdx:LGPL-2.1-or-later"
+      ],
+      "source": "https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-1.28.10.tar.xz",
+      "source_sha256": "d1f977b31a955f2e4056bf76e4140aedb6514dd4ac6cf827677053b6778b37ae",
+      "source_recipe": "https://mirror.msys2.org/mingw/sources/mingw-w64-gst-plugins-bad-1.28.10-3.src.tar.zst",
+      "source_recipe_sha256": "0a05dd10ba0b4b841c9c41a6bf61e2cad72e1990cc0185807c27c4db1b2d7621",
+      "source_info": "gst-plugins-bad-1.28.10-3/SRCINFO.txt",
+      "source_info_sha256": "2f1a1384856e27275cb2b9facae81eb644159e0ede10f6c60a185eb1e0f519b4",
+      "license_files": [
+        {
+          "path": "gst-plugins-bad-1.28.9-1/00-COPYING.txt",
+          "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
+          "original_path": "gst-plugins-bad-1.28.10/COPYING"
+        }
+      ],
+      "selection": "Root COPYING for the shipped library package; test fixtures and notices for unbundled platform plugins are excluded.",
+      "source_recipe_file": "gst-plugins-bad-1.28.10-3/PKGBUILD.txt",
+      "source_package_sha256": "b79498911e7feeb51a002ebcd1accc926d2516dedda6f6fc134f7e4443a14a93"
+    },
+    {
       "name": "mingw-w64-ucrt-x86_64-gst-plugins-base",
       "version": "1.28.9-1",
       "license_declarations": [
@@ -101,6 +124,29 @@
       "source_recipe_file": "gst-plugins-base-1.28.9-1/PKGBUILD.txt"
     },
     {
+      "name": "mingw-w64-ucrt-x86_64-gst-plugins-base",
+      "version": "1.28.10-1",
+      "license_declarations": [
+        "spdx:LGPL-2.1-or-later"
+      ],
+      "source": "https://gstreamer.freedesktop.org//src/gst-plugins-base/gst-plugins-base-1.28.10.tar.xz",
+      "source_sha256": "b8794b37bf24ab961444a32e4584d80718ef46f6172b5894a1cff472703520ab",
+      "source_recipe": "https://mirror.msys2.org/mingw/sources/mingw-w64-gst-plugins-base-1.28.10-1.src.tar.zst",
+      "source_recipe_sha256": "7d26b307e76f903b9308b46426d91d0bdd0ad7a64a9fe9e38fd8cd694165c44a",
+      "source_info": "gst-plugins-base-1.28.10-1/SRCINFO.txt",
+      "source_info_sha256": "d04a0d4f863a9505b5ccb145be0d2a55c2184ae6ba3b4d0bc7fdf64eccf8ca23",
+      "license_files": [
+        {
+          "path": "gst-plugins-base-1.28.9-1/00-COPYING.txt",
+          "sha256": "ad2eec519ebd4b5df86ea84dff24ae3bfa2edea846a703b58902dd221ae375db",
+          "original_path": "gst-plugins-base-1.28.10/COPYING"
+        }
+      ],
+      "selection": "Root COPYING for the shipped library package; test fixtures and notices for unbundled platform plugins are excluded.",
+      "source_recipe_file": "gst-plugins-base-1.28.10-1/PKGBUILD.txt",
+      "source_package_sha256": "099060a119766d7c4e0ebc6a3def380f600cb3302794173b43086109bd04bd65"
+    },
+    {
       "name": "mingw-w64-ucrt-x86_64-gstreamer",
       "version": "1.28.9-1",
       "license_declarations": [
@@ -121,6 +167,29 @@
       ],
       "selection": "Root COPYING for the shipped library package; test fixtures and notices for unbundled platform plugins are excluded.",
       "source_recipe_file": "gstreamer-1.28.9-1/PKGBUILD.txt"
+    },
+    {
+      "name": "mingw-w64-ucrt-x86_64-gstreamer",
+      "version": "1.28.10-1",
+      "license_declarations": [
+        "spdx:LGPL-2.1-or-later"
+      ],
+      "source": "https://gstreamer.freedesktop.org//src/gstreamer/gstreamer-1.28.10.tar.xz",
+      "source_sha256": "041320e1889a998af84084546dbc4028d977727c4b9e247e67b6716dc0e597f8",
+      "source_recipe": "https://mirror.msys2.org/mingw/sources/mingw-w64-gstreamer-1.28.10-1.src.tar.zst",
+      "source_recipe_sha256": "3d7dd995117cf125e9a3851dae846083d0bda34ca4d1690f08756a726648a2b4",
+      "source_info": "gstreamer-1.28.10-1/SRCINFO.txt",
+      "source_info_sha256": "c5f7a7998726e35ce20a5c833198a2d4b7b3907d32e5af0a5447ff016288e21f",
+      "license_files": [
+        {
+          "path": "gstreamer-1.28.9-1/00-COPYING.txt",
+          "sha256": "ad2eec519ebd4b5df86ea84dff24ae3bfa2edea846a703b58902dd221ae375db",
+          "original_path": "gstreamer-1.28.10/COPYING"
+        }
+      ],
+      "selection": "Root COPYING for the shipped library package; test fixtures and notices for unbundled platform plugins are excluded.",
+      "source_recipe_file": "gstreamer-1.28.10-1/PKGBUILD.txt",
+      "source_package_sha256": "0212a254be77fec297feb34383577b40cf3bc7365b185feeb37e2c2998f3cc65"
     },
     {
       "name": "mingw-w64-ucrt-x86_64-python-gobject",
@@ -147,6 +216,34 @@
         }
       ],
       "selection": "Root COPYING and the vendored pythoncapi-compat COPYING used by the binding; documentation-image licenses are excluded because those images are not bundled."
+    },
+    {
+      "name": "mingw-w64-ucrt-x86_64-python-gobject",
+      "version": "3.58.2-1",
+      "license_declarations": [
+        "spdx:LGPL-2.1-or-later"
+      ],
+      "source": "https://download.gnome.org/sources/pygobject/3.58/pygobject-3.58.2.tar.gz",
+      "source_sha256": "8247a76cf09b259e604d2d57320aecd5f4e904c20ce85604030f8678e3ea49e9",
+      "source_recipe": "https://mirror.msys2.org/mingw/sources/mingw-w64-pygobject-3.58.2-1.src.tar.zst",
+      "source_recipe_sha256": "fc3c4d561665914d074fa6d6fa48fa6ef2ace7a12321fb63964c7b34e43059be",
+      "source_info": "pygobject-3.58.2-1/SRCINFO.txt",
+      "source_info_sha256": "f6d76360d3e1378bbb12b9997d1468a678de14f985371e16c02933aa60ca7db5",
+      "license_files": [
+        {
+          "path": "pygobject-3.58.1-1/00-COPYING.txt",
+          "sha256": "f4cac31434b287b10a70b81c62cfa973d250417f8f248c4c1b5566d061ecfb2f",
+          "original_path": "pygobject-3.58.2/COPYING"
+        },
+        {
+          "path": "pygobject-3.58.1-1/02-COPYING.txt",
+          "sha256": "3f2c1ffa76383a55ae0aac01c9737cd70050dff63e1f026694fbe9d662573c98",
+          "original_path": "pygobject-3.58.2/subprojects/pythoncapi-compat/COPYING"
+        }
+      ],
+      "selection": "Root COPYING and the vendored pythoncapi-compat COPYING used by the binding; documentation-image licenses are excluded because those images are not bundled.",
+      "source_recipe_file": "pygobject-3.58.2-1/PKGBUILD.txt",
+      "source_package_sha256": "ac189766af0e42648dfc5665d32b82461fbc109e03dc8a36d454b9411353ead4"
     },
     {
       "name": "mingw-w64-ucrt-x86_64-angleproject",
