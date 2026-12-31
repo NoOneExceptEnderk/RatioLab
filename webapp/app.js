@@ -2604,7 +2604,7 @@ async function linkedProject() {
   const response = await fetch(new URL('../' + path, import.meta.url), {
     mode:'same-origin', redirect:'error', signal:AbortSignal.timeout(12000),
   });
-  if (!response.ok) throw Error(`Unable to load the selected project (${response.status}).`);
+  if (!response.ok) throw Error(`Cannot load ${path}: HTTP ${response.status}`);
   const data = await response.json();
   if (guide && data.family === example) return {project:data, name:path.slice('examples/'.length)};
   const meta = data.metadata;
@@ -2613,7 +2613,7 @@ async function linkedProject() {
       parameters:{...meta.parameters,input_rpm:Number(rpm)}};
     return {project,name:`${model}-${Number(rpm)}rpm.config.json`};
   }
-  throw Error('This link does not match the requested project.');
+  throw Error('Invalid or unsupported RatioLab project');
 }
 
 async function boot({retry = false} = {}) {
