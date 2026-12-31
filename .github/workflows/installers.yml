@@ -275,9 +275,28 @@ jobs:
       - name: Install the pinned Rust toolchain
         shell: bash
         run: rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown --component rustfmt,clippy
+      - name: Select the Homebrew formulas with Intel bottles
+        if: matrix.arch == 'x86_64'
+        run: |
+          # Current formulas no longer ship Intel bottles. Use the GTK 4.22.4
+          # and Python 3.14 set used by the macOS 15 Intel build of 0.2.6.
+          revision=604169dec7f800497d4adadc1c62928376c1288f
+          core="$(brew --repository)/Library/Taps/homebrew/homebrew-core"
+          if [ ! -d "$core/.git" ]; then
+            git init -q "$core"
+            git -C "$core" remote add origin https://github.com/Homebrew/homebrew-core.git
+          fi
+          git -C "$core" fetch --no-tags --depth=1 origin "$revision"
+          git -C "$core" checkout --detach "$revision"
+          echo 'HOMEBREW_NO_AUTO_UPDATE=1' >> "$GITHUB_ENV"
+          echo 'HOMEBREW_NO_INSTALL_FROM_API=1' >> "$GITHUB_ENV"
       - name: Install a coherent Homebrew native build runtime
         run: |
-          brew install pygobject3 gtk4 gobject-introspection
+          set -- pygobject3 gtk4 gobject-introspection
+          if [ "${{ matrix.arch }}" = x86_64 ]; then
+            set -- --force-bottle "$@"
+          fi
+          brew install "$@"
           . scripts/macos-python.sh
           python=$(choose_macos_python)
           "$python" -m venv --system-site-packages "$RUNNER_TEMP/bundle-env"
