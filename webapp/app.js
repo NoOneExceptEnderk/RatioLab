@@ -2594,7 +2594,7 @@ async function recoverDocument() {
 // Site links carry only a known preset and its input speed. Keep all geometry
 // and project validation in the same import path used for files on disk.
 async function linkedProject() {
-  const query = new URLSearchParams(location.search);
+  const query = new URLSearchParams(globalThis.location?.search);
   const model = query.get('model'), example = query.get('example');
   const rpm = query.get('rpm') ?? '60';
   const guide = !model && ['planetary', 'cycloidal'].includes(example);
@@ -3223,7 +3223,7 @@ function setup() {
     refreshInspection:renderInspection, chooseInspection,
     get schema() { return schema; }, get catalog() { return catalog; },
   };
-  if (/\/app\/(?:index\.html)?$/.test(location.pathname)) {
+  if (/\/app\/(?:index\.html)?$/.test(globalThis.location?.pathname ?? '')) {
     document.querySelector('.desktop-download').href = '../#download';
   }
   globalThis.ratiolab = api; initTools(api); boot();
