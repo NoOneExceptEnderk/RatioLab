@@ -1,7 +1,7 @@
 {
   "schema": "ratiolab-website-release/1",
   "repository": "https://github.com/NoOneExceptEnderk/RatioLab",
-  "verified_at": "2026-12-31T02:35:18.946070Z",
+  "verified_at": "2026-12-31T14:40:15.383042Z",
   "release": {
     "tag_name": "v0.2.7",
     "html_url": "https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.7",
@@ -12,7 +12,7 @@
       {
         "name": "RatioLab-0.2.7-windows-x86_64-setup.exe",
         "browser_download_url": "https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-windows-x86_64-setup.exe",
-        "size": 53894100,
+        "size": 53895854,
         "state": "uploaded"
       },
       {

@@ -8,6 +8,11 @@ published packages and their verification results.
 
 ## 0.2.7 — 2026-12-30
 
+- The Windows Setup updated on 31 December restores the 3D preview on systems
+  that use ANGLE over Direct3D. Desktop OpenGL remains available. If you have
+  the original Windows 0.2.7, save your work, close RatioLab and reinstall
+  from the [updated Setup](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-windows-x86_64-setup.exe).
+  The version stays at 0.2.7, so the app will not offer this update automatically.
 - On desktop, undoing an automatic minimum value restores the previous
   number even when the calculation takes longer than the typing interval.
 - Desktop language updates now release closed menus and their list items
