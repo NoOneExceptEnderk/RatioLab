@@ -389,14 +389,23 @@ def matte_color(part, matrix=None):
 
 class Preview3D(Gtk.GLArea):
     _MASK_SIZE = 160
-    __gsignals__ = {'view-changed': (GObject.SignalFlags.RUN_FIRST, None, (str,)), 'motion-state': (GObject.SignalFlags.RUN_FIRST, None, ()), 'inspection-state': (GObject.SignalFlags.RUN_FIRST, None, ()), 'component-click': (GObject.SignalFlags.RUN_FIRST, None, (float,float,bool)), 'display-state': (GObject.SignalFlags.RUN_FIRST, None, ())}
+    __gsignals__ = {
+        # GTK exposes create-context as a signal. Register do_create_context
+        # explicitly so the desktop 3.3 minimum is never applied to GLES.
+        'create-context': 'override',
+        'view-changed': (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        'motion-state': (GObject.SignalFlags.RUN_FIRST, None, ()),
+        'inspection-state': (GObject.SignalFlags.RUN_FIRST, None, ()),
+        'component-click': (GObject.SignalFlags.RUN_FIRST, None, (float,float,bool)),
+        'display-state': (GObject.SignalFlags.RUN_FIRST, None, ()),
+    }
+
     def __init__(self, use_es=None):
         super().__init__()
         # An explicit API remains useful for diagnostics; normal startup lets
         # GTK negotiate either backend, including native Windows desktop GL.
         self.set_allowed_apis((Gdk.GLAPI.GL|Gdk.GLAPI.GLES) if use_es is None else
                               Gdk.GLAPI.GLES if use_es else Gdk.GLAPI.GL)
-        self.set_required_version(3,0 if use_es else 3)
         self.theme = 'dark'
         self.workspace_plane = False
         self.finish_matrix = None
