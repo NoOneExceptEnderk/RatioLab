@@ -18,7 +18,7 @@ RatioLab என்பது பற்சக்கரங்களையும் 
 டெஸ்க்டாப் செயலியும் உலாவியும் உங்கள் மொழித் தேர்வைத் திட்டக் கோப்புகளுக்கு வெளியே தனித்தனியாகச் சேமிக்கின்றன.
 
 தற்போதைய மூலக் குறியீட்டில் உள்ள வசதிகளை இப்பக்கம் விளக்குகிறது. அவற்றில் புதிய டெஸ்க்டாப் கருவிகளும் அடங்கும். இணையத்தில் உள்ள செயலியில் சில வேறுபாடுகள் இருக்கலாம். [மாற்றங்களைப் பார்க்கவும்](../../CHANGELOG.md).
-நிலையான டெஸ்க்டாப் பதிப்பு **0.2.6** திட்டங்களை JSON வடிவத்தில் சேமிக்கிறது. தற்போதைய மூலக் குறியீட்டிலிருந்து டெஸ்க்டாப் செயலியை உருவாக்கினால், புதிய திட்டங்களுக்கான இயல்புநிலை வடிவம் `.rtlb`.
+டெஸ்க்டாப் பதிப்பு **0.2.7** புதிய திட்டங்களை இயல்பாக `.rtlb` வடிவத்தில் சேமிக்கும். ஏற்கெனவே உள்ள JSON திட்டங்களைச் சேமிக்கும்போது அவற்றின் வடிவம் மாறாது.
 
 <a id="your-first-gear-pair"></a>
 
@@ -102,21 +102,21 @@ CAD மென்பொருள் இல்லாமலேயே முழு �
 
 ## பதிவிறக்கமும் நிறுவலும்
 
-**டெஸ்க்டாப் பதிப்பு 0.2.6** நிறுவல் தொகுப்பில் Python, GTK, தேவையான அனைத்து நூலகங்கள், ஒன்பது இடைமுக மொழிகள், சீன மற்றும் தமிழ் எழுத்துருக்கள் ஆகியவை அடங்கும்.
+**டெஸ்க்டாப் பதிப்பு 0.2.7** நிறுவல் தொகுப்பில் Python, GTK, தேவையான அனைத்து நூலகங்கள், ஒன்பது இடைமுக மொழிகள், சீன மற்றும் தமிழ் எழுத்துருக்கள் ஆகியவை அடங்கும்.
 செயலியை நிறுவ மூலக் குறியீட்டைப் பதிவிறக்க வேண்டியதில்லை.
 
 | உங்கள் கணினி | பதிவிறக்கம் | நிறுவும் முறை |
 |---|---|---|
-| Windows 11, 64 பிட் Intel/AMD | [Windows நிறுவி](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-windows-x86_64-setup.exe) | நிறுவியைத் திறக்கவும். நிறுவிய பின் Start பட்டியிலிருந்து RatioLab ஐத் தொடங்கவும். |
-| macOS 15+, Apple Silicon (M1 அல்லது அதற்குப் பிந்தையது) | [Apple Silicon DMG](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-arm64.dmg) | DMG கோப்பைத் திறந்து RatioLab ஐ Applications கோப்புறைக்கு இழுக்கவும். |
-| macOS 15+, Intel | [Intel DMG](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-x86_64.dmg) | DMG கோப்பைத் திறந்து RatioLab ஐ Applications கோப்புறைக்கு இழுக்கவும். |
-| Ubuntu 24.04+ அல்லது இணக்கமான Linux, x86-64 | [Debian/Ubuntu தொகுப்பு](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/ratiolab_0.2.6_amd64.deb) · [பிற Linux வெளியீடுகளுக்கான நிறுவி](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-linux-x86_64.run) | மென்பொருள் நிறுவி மூலம் `.deb` கோப்பைத் திறக்கவும். `.run` கோப்புக்கு நிறுவல் வழிகாட்டியைப் பின்பற்றவும். |
+| Windows 11, 64 பிட் Intel/AMD | [Windows நிறுவி](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-windows-x86_64-setup.exe) | நிறுவியைத் திறக்கவும். நிறுவிய பின் Start பட்டியிலிருந்து RatioLab ஐத் தொடங்கவும். |
+| macOS 15+, Apple Silicon (M1 அல்லது அதற்குப் பிந்தையது) | [Apple Silicon DMG](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-arm64.dmg) | DMG கோப்பைத் திறந்து RatioLab ஐ Applications கோப்புறைக்கு இழுக்கவும். |
+| macOS 15+, Intel | [Intel DMG](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-x86_64.dmg) | DMG கோப்பைத் திறந்து RatioLab ஐ Applications கோப்புறைக்கு இழுக்கவும். |
+| Ubuntu 24.04+ அல்லது இணக்கமான Linux, x86-64 | [Debian/Ubuntu தொகுப்பு](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/ratiolab_0.2.7_amd64.deb) · [பிற Linux வெளியீடுகளுக்கான நிறுவி](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-linux-x86_64.run) | மென்பொருள் நிறுவி மூலம் `.deb` கோப்பைத் திறக்கவும். `.run` கோப்புக்கு நிறுவல் வழிகாட்டியைப் பின்பற்றவும். |
 
 Linux இயங்குதளத்தில் glibc 2.39 அல்லது அதற்குப் பிந்தைய பதிப்பு தேவை. எல்லா இயங்குதளங்களிலும் இணக்கமான வரைகலை இயக்கி தேவை.
 Windows நிறுவியில் மின்னொப்பம் இல்லை. macOS செயலிக்கு ad hoc முறையில் மின்னொப்பமிடப்பட்டுள்ளது; Apple நிறுவனத்தின் சான்றொப்பம் இல்லை.
 வெளியீட்டாளரை அடையாளம் காண முடியவில்லை என உங்கள் இயங்குதளம் எச்சரிக்கலாம் அல்லது செயலி தொடங்குவதைத் தடுக்கலாம்.
 
-[நிறுவல், கணினித் தேவைகள், அகற்றுதல்](../installation.md) · [அனைத்து வெளியீட்டுக் கோப்புகளும் சரிபார்ப்புத் தொகைகளும்](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.6) · [மாற்றப் பதிவு](../../CHANGELOG.md)
+[நிறுவல், கணினித் தேவைகள், அகற்றுதல்](../installation.md) · [அனைத்து வெளியீட்டுக் கோப்புகளும் சரிபார்ப்புத் தொகைகளும்](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.7) · [மாற்றப் பதிவு](../../CHANGELOG.md)
 
 ## ஆவணங்கள்
 

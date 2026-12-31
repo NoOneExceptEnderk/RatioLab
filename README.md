@@ -17,7 +17,7 @@ English · [Italiano](README.it.md) · [Español](docs/readme/es.md) · [França
 Choose one of nine languages under **Language**. Desktop and browser each remember your choice separately from your projects.
 
 This page describes the current source, including the new desktop tools. The hosted web app may differ. See [what’s changed](CHANGELOG.md).
-Desktop **0.2.6** saves projects as JSON. In builds from the current source, new desktop projects default to `.rtlb`.
+Desktop **0.2.7** saves new projects as `.rtlb` by default. Existing JSON projects keep their format when saved.
 
 ## Your first gear pair
 
@@ -96,20 +96,20 @@ are desktop features. The MCP server runs separately from the browser.
 
 ## Download and install
 
-**Desktop release 0.2.6** bundles Python, GTK, all required libraries, nine languages and fonts for Chinese and Tamil.
+**Desktop release 0.2.7** bundles Python, GTK, all required libraries, nine languages and fonts for Chinese and Tamil.
 
 | Your computer | Download | What to do |
 |---|---|---|
-| Windows 11, 64-bit Intel/AMD | [Windows Setup](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-windows-x86_64-setup.exe) | Open the installer, then launch RatioLab from Start. |
-| macOS 15+, Apple Silicon (M1 or newer) | [Apple Silicon DMG](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-arm64.dmg) | Open the DMG and drag RatioLab to Applications. |
-| macOS 15+, Intel | [Intel DMG](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-x86_64.dmg) | Open the DMG and drag RatioLab to Applications. |
-| Ubuntu 24.04+ / compatible Linux, x86-64 | [Debian/Ubuntu package](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/ratiolab_0.2.6_amd64.deb) · [Other Linux installer](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-linux-x86_64.run) | Open the `.deb` with your software installer. For the `.run`, follow the installation guide. |
+| Windows 11, 64-bit Intel/AMD | [Windows Setup](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-windows-x86_64-setup.exe) | Open the installer, then launch RatioLab from Start. |
+| macOS 15+, Apple Silicon (M1 or newer) | [Apple Silicon DMG](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-arm64.dmg) | Open the DMG and drag RatioLab to Applications. |
+| macOS 15+, Intel | [Intel DMG](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-x86_64.dmg) | Open the DMG and drag RatioLab to Applications. |
+| Ubuntu 24.04+ / compatible Linux, x86-64 | [Debian/Ubuntu package](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/ratiolab_0.2.7_amd64.deb) · [Other Linux installer](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-linux-x86_64.run) | Open the `.deb` with your software installer. For the `.run`, follow the installation guide. |
 
 Linux requires glibc 2.39 or newer. A compatible graphics driver is required on all systems.
 Windows Setup is unsigned; macOS uses ad-hoc signing without Apple notarization.
 Your system may show an unrecognized-publisher warning or block launch.
 
-[Installation guide, requirements and removal](docs/installation.md) · [All release files and checksums](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.6) · [Changelog](CHANGELOG.md)
+[Installation guide, requirements and removal](docs/installation.md) · [All release files and checksums](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.7) · [Changelog](CHANGELOG.md)
 
 ## Documentation
 

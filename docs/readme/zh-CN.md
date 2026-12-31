@@ -16,7 +16,7 @@ RatioLab 是一款免费开源的齿轮与减速器参数化设计软件。你�
 **语言**菜单提供九种界面语言。若当前界面为英文，选择 **Language → 简体中文** 即可切换到中文。桌面版和网页版分别保存语言偏好，这项设置不写入项目文件。
 
 本页以当前源代码为准，涵盖桌面版新增的工具。已上线的网页版功能可能有所不同，详情见[更新日志](../../CHANGELOG.md)。
-桌面稳定版 **0.2.6** 以 JSON 格式保存项目。用当前源代码构建的桌面版默认以 `.rtlb` 格式保存新项目。
+桌面版 **0.2.7** 默认将新项目保存为 `.rtlb` 文件。已有的 JSON 项目在保存时会保留原格式。
 
 <a id="your-first-gear-pair"></a>
 
@@ -93,20 +93,20 @@ RatioLab 是一款免费开源的齿轮与减速器参数化设计软件。你�
 
 ## 下载与安装
 
-**桌面稳定版 0.2.6** 支持九种界面语言，安装包已包含 Python、GTK、所有必需的库以及显示中文和泰米尔文所需的字体。无需下载源代码或安装开发工具。
+**桌面稳定版 0.2.7** 支持九种界面语言，安装包已包含 Python、GTK、所有必需的库以及显示中文和泰米尔文所需的字体。无需下载源代码或安装开发工具。
 
 | 系统与处理器 | 下载 | 安装步骤 |
 |---|---|---|
-| Windows 11，64 位 Intel/AMD | [Windows 安装程序](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-windows-x86_64-setup.exe) | 运行安装程序，然后从“开始”菜单启动 RatioLab。 |
-| macOS 15 或更高版本，Apple 芯片（M1 或更新型号） | [Apple 芯片版 DMG](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-arm64.dmg) | 打开 DMG，将 RatioLab 拖入“应用程序”文件夹。 |
-| macOS 15 或更高版本，Intel | [Intel 版 DMG](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-x86_64.dmg) | 打开 DMG，将 RatioLab 拖入“应用程序”文件夹。 |
-| Ubuntu 24.04 或更高版本，或兼容的 Linux 发行版，x86-64 | [Debian/Ubuntu 软件包](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/ratiolab_0.2.6_amd64.deb) · [其他 Linux 发行版安装程序](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-linux-x86_64.run) | 用系统的软件安装工具打开 `.deb` 文件。使用 `.run` 文件时，请按安装指南操作。 |
+| Windows 11，64 位 Intel/AMD | [Windows 安装程序](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-windows-x86_64-setup.exe) | 运行安装程序，然后从“开始”菜单启动 RatioLab。 |
+| macOS 15 或更高版本，Apple 芯片（M1 或更新型号） | [Apple 芯片版 DMG](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-arm64.dmg) | 打开 DMG，将 RatioLab 拖入“应用程序”文件夹。 |
+| macOS 15 或更高版本，Intel | [Intel 版 DMG](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-x86_64.dmg) | 打开 DMG，将 RatioLab 拖入“应用程序”文件夹。 |
+| Ubuntu 24.04 或更高版本，或兼容的 Linux 发行版，x86-64 | [Debian/Ubuntu 软件包](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/ratiolab_0.2.7_amd64.deb) · [其他 Linux 发行版安装程序](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-linux-x86_64.run) | 用系统的软件安装工具打开 `.deb` 文件。使用 `.run` 文件时，请按安装指南操作。 |
 
 各平台的安装包通过相应平台的自动化检查后才会发布，检查结果见发布说明。
 Linux 需要 glibc 2.39 或更高版本。所有系统都需要兼容的显卡驱动程序。
 Windows 安装程序未签名；macOS 版采用临时签名，未经 Apple 公证。系统可能会显示“未知发布者”警告或阻止应用启动。
 
-[安装指南、系统要求与卸载方法](../installation.md) · [全部发布文件及校验和](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.6) · [更新日志](../../CHANGELOG.md)
+[安装指南、系统要求与卸载方法](../installation.md) · [全部发布文件及校验和](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.7) · [更新日志](../../CHANGELOG.md)
 
 ## 文档
 

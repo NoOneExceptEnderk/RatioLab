@@ -18,7 +18,7 @@ Scegli **Language → Italiano** per passare all’italiano. Il menu **Lingua** 
 L’app desktop e il browser ricordano la scelta separatamente dai progetti.
 
 Questa pagina descrive i sorgenti attuali, compresi i nuovi strumenti desktop. La versione online può differire. Consulta le [novità](CHANGELOG.md).
-L’app desktop **0.2.6** salva i progetti in JSON. Se compili l’app desktop dai sorgenti attuali, il formato predefinito per i nuovi progetti è `.rtlb`.
+La versione desktop **0.2.7** salva i nuovi progetti in formato `.rtlb` per impostazione predefinita. I progetti JSON esistenti mantengono il proprio formato al salvataggio.
 
 ## La tua prima coppia di ingranaggi
 
@@ -97,20 +97,20 @@ nativi e aggiornamenti dell’app sono funzioni desktop. Il server MCP si avvia 
 
 ## Scarica e installa
 
-La **versione desktop 0.2.6** include Python, GTK, le librerie necessarie, nove lingue e i caratteri per cinese e tamil.
+La **versione desktop 0.2.7** include Python, GTK, le librerie necessarie, nove lingue e i caratteri per cinese e tamil.
 
 | Il tuo computer | Download | Installazione |
 |---|---|---|
-| Windows 11, Intel/AMD a 64 bit | [Setup Windows](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-windows-x86_64-setup.exe) | Apri il file scaricato; al termine avvia RatioLab dal menu Start. |
-| macOS 15+, Apple Silicon (M1 o successivi) | [DMG Apple Silicon](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-arm64.dmg) | Apri il DMG e trascina RatioLab in Applicazioni. |
-| macOS 15+, Intel | [DMG Intel](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-x86_64.dmg) | Apri il DMG e trascina RatioLab in Applicazioni. |
-| Ubuntu 24.04+ / Linux compatibile, x86-64 | [Pacchetto Debian/Ubuntu](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/ratiolab_0.2.6_amd64.deb) · [Installer per altri Linux](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-linux-x86_64.run) | Apri il `.deb` con il gestore software; per il `.run` segui la guida. |
+| Windows 11, Intel/AMD a 64 bit | [Setup Windows](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-windows-x86_64-setup.exe) | Apri il file scaricato; al termine avvia RatioLab dal menu Start. |
+| macOS 15+, Apple Silicon (M1 o successivi) | [DMG Apple Silicon](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-arm64.dmg) | Apri il DMG e trascina RatioLab in Applicazioni. |
+| macOS 15+, Intel | [DMG Intel](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-x86_64.dmg) | Apri il DMG e trascina RatioLab in Applicazioni. |
+| Ubuntu 24.04+ / Linux compatibile, x86-64 | [Pacchetto Debian/Ubuntu](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/ratiolab_0.2.7_amd64.deb) · [Installer per altri Linux](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-linux-x86_64.run) | Apri il `.deb` con il gestore software; per il `.run` segui la guida. |
 
 Linux richiede glibc 2.39 o successiva. Serve un driver grafico compatibile.
 L’installer Windows non ha ancora una firma del produttore; l’app macOS ha
 firma ad-hoc e non è notarizzata da Apple. Il sistema può mostrare un avviso o bloccare l’avvio.
 
-[Guida all’installazione e alla disinstallazione](docs/installation.md) · [Tutti i file e i checksum](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.6) · [Changelog](CHANGELOG.md)
+[Guida all’installazione e alla disinstallazione](docs/installation.md) · [Tutti i file e i checksum](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.7) · [Changelog](CHANGELOG.md)
 
 ## Documentazione
 

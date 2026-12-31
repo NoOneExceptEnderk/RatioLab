@@ -19,7 +19,7 @@ RatioLab — бесплатное приложение с открытым ис�
 
 Здесь описана версия RatioLab из текущих исходников, включая новые инструменты настольного приложения.
 Онлайн-версия может отличаться. См. [историю изменений](../../CHANGELOG.md).
-Стабильная настольная версия **0.2.6** сохраняет проекты в формате JSON. В настольных сборках из текущих исходников для новых проектов по умолчанию используется формат `.rtlb`.
+Настольная версия **0.2.7** по умолчанию сохраняет новые проекты в формате `.rtlb`. Существующие проекты JSON сохраняются в исходном формате.
 
 <a id="your-first-gear-pair"></a>
 
@@ -105,21 +105,21 @@ RatioLab — бесплатное приложение с открытым ис�
 
 ## Скачивание и установка
 
-В **настольную версию 0.2.6** входят Python, GTK, все необходимые библиотеки, интерфейс на девяти языках и шрифты для китайского и тамильского языков.
+В **настольную версию 0.2.7** входят Python, GTK, все необходимые библиотеки, интерфейс на девяти языках и шрифты для китайского и тамильского языков.
 Скачивать исходный код или устанавливать инструменты разработки не требуется.
 
 | Ваш компьютер | Скачать | Что делать |
 |---|---|---|
-| Windows 11, 64-разрядный Intel/AMD | [Установщик для Windows](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-windows-x86_64-setup.exe) | Откройте установщик, затем запустите RatioLab из меню «Пуск». |
-| macOS 15+, Apple Silicon (M1 или новее) | [DMG для Apple Silicon](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-arm64.dmg) | Откройте DMG и перетащите RatioLab в папку «Программы». |
-| macOS 15+, Intel | [DMG для Intel](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-x86_64.dmg) | Откройте DMG и перетащите RatioLab в папку «Программы». |
-| Ubuntu 24.04+ / совместимый Linux, x86-64 | [Пакет Debian/Ubuntu](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/ratiolab_0.2.6_amd64.deb) · [Установщик для других дистрибутивов Linux](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-linux-x86_64.run) | Откройте `.deb` с помощью программы установки ПО. Для `.run` следуйте руководству по установке. |
+| Windows 11, 64-разрядный Intel/AMD | [Установщик для Windows](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-windows-x86_64-setup.exe) | Откройте установщик, затем запустите RatioLab из меню «Пуск». |
+| macOS 15+, Apple Silicon (M1 или новее) | [DMG для Apple Silicon](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-arm64.dmg) | Откройте DMG и перетащите RatioLab в папку «Программы». |
+| macOS 15+, Intel | [DMG для Intel](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-x86_64.dmg) | Откройте DMG и перетащите RatioLab в папку «Программы». |
+| Ubuntu 24.04+ / совместимый Linux, x86-64 | [Пакет Debian/Ubuntu](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/ratiolab_0.2.7_amd64.deb) · [Установщик для других дистрибутивов Linux](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-linux-x86_64.run) | Откройте `.deb` с помощью программы установки ПО. Для `.run` следуйте руководству по установке. |
 
 В Linux требуется glibc 2.39 или новее. Во всех системах необходим совместимый графический драйвер.
 Установщик для Windows не подписан. Для macOS используется подпись ad hoc без нотариального заверения Apple.
 Система может предупредить о неизвестном издателе или заблокировать запуск.
 
-[Установка, системные требования и удаление](../installation.md) · [Все файлы выпуска и контрольные суммы](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.6) · [История изменений](../../CHANGELOG.md)
+[Установка, системные требования и удаление](../installation.md) · [Все файлы выпуска и контрольные суммы](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.7) · [История изменений](../../CHANGELOG.md)
 
 ## Документация
 

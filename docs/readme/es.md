@@ -18,7 +18,7 @@ Si la interfaz está en inglés, elige **Language → Español**. El menú **Idi
 La aplicación de escritorio y el navegador recuerdan tu elección por separado. Esta preferencia se guarda fuera de los proyectos.
 
 Esta página describe el código fuente actual, incluidas las nuevas herramientas de escritorio. La versión en línea puede variar. Consulta las [novedades](../../CHANGELOG.md).
-La versión de escritorio **0.2.6** guarda los proyectos en JSON. Si compilas la aplicación de escritorio a partir del código fuente actual, el formato predeterminado para los proyectos nuevos es `.rtlb`.
+La versión de escritorio **0.2.7** guarda los proyectos nuevos en formato `.rtlb` de forma predeterminada. Los proyectos JSON existentes conservan su formato al guardarlos.
 
 <a id="your-first-gear-pair"></a>
 
@@ -102,20 +102,20 @@ y las actualizaciones de la aplicación son funciones de la versión de escritor
 
 ## Descarga e instalación
 
-La **versión de escritorio 0.2.6** incluye Python, GTK, todas las bibliotecas necesarias, nueve idiomas y fuentes para chino y tamil.
+La **versión de escritorio 0.2.7** incluye Python, GTK, todas las bibliotecas necesarias, nueve idiomas y fuentes para chino y tamil.
 
 | Tu equipo | Descarga | Instalación |
 |---|---|---|
-| Windows 11, Intel/AMD de 64 bits | [Instalador de Windows](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-windows-x86_64-setup.exe) | Abre el instalador y luego inicia RatioLab desde el menú Inicio. |
-| macOS 15 o posterior, Apple Silicon (M1 o posterior) | [DMG para Apple Silicon](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-arm64.dmg) | Abre el DMG y arrastra RatioLab a Aplicaciones. |
-| macOS 15 o posterior, Intel | [DMG para Intel](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-x86_64.dmg) | Abre el DMG y arrastra RatioLab a Aplicaciones. |
-| Ubuntu 24.04 o posterior u otra distribución de Linux compatible, x86-64 | [Paquete para Debian/Ubuntu](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/ratiolab_0.2.6_amd64.deb) · [Otro instalador para Linux](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-linux-x86_64.run) | Abre el archivo `.deb` con el instalador de software. Para el archivo `.run`, sigue la guía de instalación. |
+| Windows 11, Intel/AMD de 64 bits | [Instalador de Windows](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-windows-x86_64-setup.exe) | Abre el instalador y luego inicia RatioLab desde el menú Inicio. |
+| macOS 15 o posterior, Apple Silicon (M1 o posterior) | [DMG para Apple Silicon](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-arm64.dmg) | Abre el DMG y arrastra RatioLab a Aplicaciones. |
+| macOS 15 o posterior, Intel | [DMG para Intel](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-x86_64.dmg) | Abre el DMG y arrastra RatioLab a Aplicaciones. |
+| Ubuntu 24.04 o posterior u otra distribución de Linux compatible, x86-64 | [Paquete para Debian/Ubuntu](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/ratiolab_0.2.7_amd64.deb) · [Otro instalador para Linux](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-linux-x86_64.run) | Abre el archivo `.deb` con el instalador de software. Para el archivo `.run`, sigue la guía de instalación. |
 
 Linux requiere glibc 2.39 o posterior. Todos los sistemas requieren un controlador gráfico compatible.
 El instalador de Windows no está firmado. La aplicación para macOS lleva una firma ad hoc sin notarización de Apple.
 Es posible que el sistema muestre un aviso de editor desconocido o bloquee el inicio.
 
-[Guía de instalación, requisitos y desinstalación](../installation.md) · [Todos los archivos de la versión y sus sumas de verificación](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.6) · [Historial de cambios](../../CHANGELOG.md)
+[Guía de instalación, requisitos y desinstalación](../installation.md) · [Todos los archivos de la versión y sus sumas de verificación](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.7) · [Historial de cambios](../../CHANGELOG.md)
 
 ## Documentación
 

@@ -18,7 +18,7 @@ Pour passer de l’anglais au français, choisissez **Language → Français**. 
 L’application de bureau et le navigateur mémorisent chacun votre choix, indépendamment de vos projets.
 
 Cette page décrit les fonctionnalités disponibles dans le code source actuel, dont les nouveaux outils de l’application de bureau. La version en ligne peut différer. Consultez les [nouveautés](../../CHANGELOG.md).
-La version de bureau stable **0.2.6** enregistre les projets au format JSON. Si vous compilez l’application de bureau à partir des sources actuelles, le format par défaut des nouveaux projets est `.rtlb`.
+La version de bureau **0.2.7** enregistre les nouveaux projets au format `.rtlb` par défaut. Les projets JSON existants conservent leur format à l’enregistrement.
 
 <a id="your-first-gear-pair"></a>
 
@@ -103,20 +103,20 @@ Le serveur MCP fonctionne indépendamment du navigateur.
 
 ## Télécharger et installer
 
-La **version de bureau 0.2.6** comprend Python, GTK, toutes les bibliothèques nécessaires, neuf langues et les polices pour le chinois et le tamoul.
+La **version de bureau 0.2.7** comprend Python, GTK, toutes les bibliothèques nécessaires, neuf langues et les polices pour le chinois et le tamoul.
 
 | Votre ordinateur | Téléchargement | Marche à suivre |
 |---|---|---|
-| Windows 11, Intel/AMD 64 bits | [Programme d’installation Windows](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-windows-x86_64-setup.exe) | Ouvrez le programme d’installation, puis lancez RatioLab depuis le menu Démarrer. |
-| macOS 15 ou ultérieur, puce Apple (M1 ou plus récente) | [DMG pour Apple Silicon](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-arm64.dmg) | Ouvrez le DMG et faites glisser RatioLab dans le dossier Applications. |
-| macOS 15 ou ultérieur, Intel | [DMG pour Intel](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-macos-x86_64.dmg) | Ouvrez le DMG et faites glisser RatioLab dans le dossier Applications. |
-| Ubuntu 24.04+ ou distribution Linux compatible, x86-64 | [Paquet Debian/Ubuntu](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/ratiolab_0.2.6_amd64.deb) · [Autre programme d’installation Linux](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.6/RatioLab-0.2.6-linux-x86_64.run) | Ouvrez le fichier `.deb` avec votre gestionnaire de logiciels. Pour le fichier `.run`, suivez le guide d’installation. |
+| Windows 11, Intel/AMD 64 bits | [Programme d’installation Windows](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-windows-x86_64-setup.exe) | Ouvrez le programme d’installation, puis lancez RatioLab depuis le menu Démarrer. |
+| macOS 15 ou ultérieur, puce Apple (M1 ou plus récente) | [DMG pour Apple Silicon](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-arm64.dmg) | Ouvrez le DMG et faites glisser RatioLab dans le dossier Applications. |
+| macOS 15 ou ultérieur, Intel | [DMG pour Intel](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-macos-x86_64.dmg) | Ouvrez le DMG et faites glisser RatioLab dans le dossier Applications. |
+| Ubuntu 24.04+ ou distribution Linux compatible, x86-64 | [Paquet Debian/Ubuntu](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/ratiolab_0.2.7_amd64.deb) · [Autre programme d’installation Linux](https://github.com/NoOneExceptEnderk/RatioLab/releases/download/v0.2.7/RatioLab-0.2.7-linux-x86_64.run) | Ouvrez le fichier `.deb` avec votre gestionnaire de logiciels. Pour le fichier `.run`, suivez le guide d’installation. |
 
 Sous Linux, il faut glibc 2.39 ou une version ultérieure. Un pilote graphique compatible est nécessaire sur tous les systèmes.
 Le programme d’installation Windows n’est pas signé. L’application macOS porte une signature ad hoc sans notarisation par Apple.
 Votre système peut signaler un éditeur inconnu ou bloquer le lancement.
 
-[Guide d’installation, configuration requise et désinstallation](../installation.md) · [Tous les fichiers de la version et leurs sommes de contrôle](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.6) · [Journal des modifications](../../CHANGELOG.md)
+[Guide d’installation, configuration requise et désinstallation](../installation.md) · [Tous les fichiers de la version et leurs sommes de contrôle](https://github.com/NoOneExceptEnderk/RatioLab/releases/tag/v0.2.7) · [Journal des modifications](../../CHANGELOG.md)
 
 ## Documentation
 
