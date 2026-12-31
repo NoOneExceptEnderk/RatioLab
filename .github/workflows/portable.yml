@@ -37,7 +37,7 @@ jobs:
           fi
           apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
           sudo apt-get "${apt_options[@]}" update --error-on=any
-          sudo apt-get "${apt_options[@]}" install -y python3-venv python3-gi python3-gi-cairo gir1.2-gtk-4.0 libepoxy0 xvfb xauth
+          sudo apt-get "${apt_options[@]}" install -y python3-venv python3-gi python3-gi-cairo gir1.2-gtk-4.0 libepoxy0 xvfb xauth fontconfig
           /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/ratiolab-env"
           "$RUNNER_TEMP/ratiolab-env/bin/python" -m pip install build 'setuptools>=77' wheel 'mpmath==1.3.0'
       - name: Build and verify the shared native and WebAssembly kernel
@@ -53,6 +53,20 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GSK_RENDERER: cairo
         run: |
+          # Missing glyphs change the widths of translated controls. Use the
+          # same fallback fonts as the desktop package for these source tests.
+          fc-list :lang=ta file
+          font_dir=$(mktemp -d "$RUNNER_TEMP/ratiolab-fonts.XXXXXX")
+          ln -s "$PWD/packaging/fonts" "$font_dir/fonts"
+          export FONTCONFIG_FILE="$font_dir/fonts.conf"
+          cat > "$FONTCONFIG_FILE" <<'EOF'
+          <fontconfig>
+            <include>/etc/fonts/fonts.conf</include>
+            <dir prefix="relative">fonts</dir>
+          </fontconfig>
+          EOF
+          fc-list :lang=ta file | grep -F 'NotoSansTamil-Regular.ttf'
+          fc-list :lang=zh-cn file | grep -F 'NotoSansCJK-Regular.ttc'
           dbus-run-session -- xvfb-run -a "$RUNNER_TEMP/ratiolab-env/bin/python" scripts/check-rust-engine.py --gui --report "$RUNNER_TEMP/kernel-gui.json"
       - uses: actions/upload-artifact@v4
         if: always()

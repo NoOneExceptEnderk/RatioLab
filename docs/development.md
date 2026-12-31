@@ -29,10 +29,12 @@ automated checks; tests are part of the source distribution and are excluded
 from the installed wheel and native application. GUI checks need a working
 desktop/GL context; Linux CI uses Xvfb and Mesa.
 
-For the multilingual navigation cube and metrology tests, Pango must be
-able to render Simplified Chinese and Tamil. Source runs use the host's
-fonts. The installers include Noto Sans CJK and Noto Sans Tamil from
-`packaging/fonts/`. To include those fonts for a Linux test run without
+For the multilingual navigation cube, metrology and motion control tests,
+Pango must be able to render Simplified Chinese and Tamil. Missing glyphs
+can change the width of controls when text size changes. Source runs use
+the host's fonts. The Linux GUI regression step in the Python distribution
+workflow adds the installers' Noto Sans CJK and Noto Sans Tamil fonts from
+`packaging/fonts/` to Fontconfig for that step only. To do the same locally without
 installing them, add these lines in the [isolated shell below](#isolated-linux-gui-checks)
 after `mkdir` and before `XDG_RUNTIME_DIR=...` (from the checkout root):
 
