@@ -199,12 +199,12 @@ window.reducers.close-card { background: transparent; box-shadow: none; }
 /* The two short strokes are paint, not text in the accessible name. */
 .reducers.parameter-ribbons .sidebar .geometry-disclosure { margin-top: 0; }
 .reducers.parameter-ribbons .sidebar .parameter-section > expander-widget > box > title {
-  min-height: 24px; padding: 6px 29px 6px 11px; border: 0; border-radius: 7px;
+  min-height: 24px; padding: 6px 26px 6px 8px; border: 0; border-radius: 7px;
   color: @rl_text; font-size: 12px; font-weight: 500; line-height: 1.4em;
   background-color: mix(@rl_surface, @rl_hover, 0.35);
   background-image: linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor),
                     linear-gradient(to right, @rl_selected 42%, alpha(@rl_selected, 0) 58%);
-  background-position: calc(100% - 11px) center, calc(100% - 16px) center, 100% 0;
+  background-position: calc(100% - 8px) center, calc(100% - 13px) center, 100% 0;
   background-size: 12px 2px, 2px 12px, 250% 100%;
   background-repeat: no-repeat;
   transition: background-position 415ms ease-out, background-size 240ms ease-out,
@@ -218,7 +218,7 @@ window.reducers.close-card { background: transparent; box-shadow: none; }
 }
 .reducers.parameter-ribbons .sidebar .parameter-section.expanded > expander-widget > box > title {
   color: @rl_selected_ink;
-  background-position: calc(100% - 11px) center, calc(100% - 16px) center, 0 0;
+  background-position: calc(100% - 8px) center, calc(100% - 13px) center, 0 0;
   background-size: 12px 2px, 2px 0, 250% 100%;
 }
 .reducers.parameter-ribbons .sidebar .parameter-section > expander-widget:focus-visible {

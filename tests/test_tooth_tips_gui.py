@@ -26,6 +26,7 @@ class ToothTipGuiTests(unittest.TestCase):
 
     def test_member_disclosures_keep_independent_state_and_focus(self):
         import gui_workflow
+        from gi.repository import Pango
         app = self.launch()
         self.load(app, 'planetary')
         app.workspace_paned.set_position(230)
@@ -38,6 +39,16 @@ class ToothTipGuiTests(unittest.TestCase):
         # A whole row is clickable even when the name is short.
         self.assertGreaterEqual(sun.get_height(), 34)
         self.assertEqual(planets.get_label_widget().get_layout().get_line_count(), 1)
+        # The bundled font has a wider English caption than many desktop defaults.
+        title = planets.get_label_widget()
+        attrs = Pango.AttrList()
+        attrs.insert(Pango.attr_family_new('DejaVu Sans'))
+        title.set_attributes(attrs)
+        pump(.15)
+        self.assertEqual(app.parameter_panel.get_width(), 230)
+        self.assertEqual(title.get_layout().get_line_count(), 1)
+        self.assertFalse(title.get_layout().is_ellipsized())
+        self.assertLessEqual(title.get_layout().get_pixel_size()[0], title.get_width())
         self.assertTrue(sun.grab_focus())
         app.win.get_focus().activate()
         self.assertTrue(wait_until(lambda: field.get_mapped() and step.get_mapped()))
