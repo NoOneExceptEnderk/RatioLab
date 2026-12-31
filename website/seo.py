@@ -101,9 +101,9 @@ def discovery_files(output, routes):
     page = '''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
   ''' + head + '''
-  <link rel="icon" href="/assets/ratiolab-icon.png"><link rel="stylesheet" href="/assets/site.css">
-</head><body><header class="site-header shell"><a class="brand" href="/" aria-label="RatioLab home"><img src="/assets/ratiolab-logo-dark.png" alt="RatioLab"></a></header>
-<main class="shell docs-main prose" id="content"><h1>Page not found</h1><p>The requested page may have moved or the address may be incorrect.</p><p><a href="/">RatioLab home</a> · <a href="/docs/">Documentation</a></p></main></body></html>
+  <link rel="icon" href="/assets/mark.svg"><link rel="stylesheet" href="/assets/site.css">
+</head><body><header><div class="wrap bar"><a class="brand" href="/" aria-label="RatioLab home"><img src="/assets/logo.png" alt="RatioLab"></a></div></header>
+<main class="wrap block" id="content"><div class="eyebrow">Error 404</div><h1>Page not found</h1><p>This page may have moved.</p><div class="pair"><a class="btn primary" href="/">RatioLab home</a><a class="btn" href="/docs/">Documentation</a></div></main></body></html>
 '''
     (output / '404.html').write_text(page, encoding='utf-8')
 

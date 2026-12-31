@@ -2591,19 +2591,57 @@ async function recoverDocument() {
     if (await refreshSchema()) { renderFields(); scheduleGeneration(0); }
   } catch (error) { startup = false; status('Recovery could not be restored: '+error.message,'error'); }
 }
+// Site links carry only a known preset and its input speed. Keep all geometry
+// and project validation in the same import path used for files on disk.
+async function linkedProject() {
+  const query = new URLSearchParams(location.search);
+  const model = query.get('model'), example = query.get('example');
+  const rpm = query.get('rpm') ?? '60';
+  const guide = !model && ['planetary', 'cycloidal'].includes(example);
+  if (!guide && (example || !/^(?:planetary-(?:18|24|30|36)-(?:18|24|30|36)|cycloidal|worm|parallel|harmonic)$/.test(model)
+      || !/^\d{1,3}$/.test(rpm) || Number(rpm) > 120)) return null;
+  const path = guide ? `examples/${example}-browser-guide.config.json` : `assets/${model}.json`;
+  const response = await fetch(new URL('../' + path, import.meta.url), {
+    mode:'same-origin', redirect:'error', signal:AbortSignal.timeout(12000),
+  });
+  if (!response.ok) throw Error(`Unable to load the selected project (${response.status}).`);
+  const data = await response.json();
+  if (guide && data.family === example) return {project:data, name:path.slice('examples/'.length)};
+  const meta = data.metadata;
+  if (!guide && meta?.id === model && meta.family === model.split('-')[0]) {
+    const project = {format:'solidcraft-riduttori/1',family:meta.family,
+      parameters:{...meta.parameters,input_rpm:Number(rpm)}};
+    return {project,name:`${model}-${Number(rpm)}rpm.config.json`};
+  }
+  throw Error('This link does not match the requested project.');
+}
+
 async function boot({retry = false} = {}) {
   startup = true; fatal = false; validToken = null; setPlaying(false); updateActions();
   setPreviewError();
   if (retry) { sourceParameters = null; engine.cancel('Restart requested'); }
   stageMessage('Preparing your workspace','Loading the local calculation engine…',{loading:true});
   try {
+    let launch = null;
+    if (!retry) {
+      try { launch = await linkedProject(); }
+      catch (error) { await dialog('Project could not be opened',error.message); }
+    }
     await engine.ready; catalog = await engine.request('catalog');
     $('family').replaceChildren(); for (const family of catalog.families) { const option = node('option',family.label); option.value = family.key; $('family').append(option); }
     if (!catalog.families.some(f => f.key === doc.family)) throw Error('The current model is missing from the catalog.');
     schema = familyDefinition(); doc.ensure(schema); startup = false; previousRevision = doc.revision; updateFamilyHeader();
     if (await refreshSchema()) {
+      if (launch) {
+        if (recovery) await recoverDocument();
+        if (!initialClean) return;
+        // The freshly populated default fields normally acquire their clean
+        // baseline on first generation. A site link replaces that first run.
+        doc.markSaved();
+        if (await openProject(launch.project,launch.name)) return;
+      }
       renderFields(); updateActions(); scheduleGeneration(0);
-      if (recovery) await recoverDocument();
+      if (recovery && !launch) await recoverDocument();
     }
   } catch (error) { startup = false; fatal = true; stageMessage('RatioLab could not start',error.message,{retry:true}); updateActions(); }
 }
@@ -3185,6 +3223,9 @@ function setup() {
     refreshInspection:renderInspection, chooseInspection,
     get schema() { return schema; }, get catalog() { return catalog; },
   };
+  if (/\/app\/(?:index\.html)?$/.test(location.pathname)) {
+    document.querySelector('.desktop-download').href = '../#download';
+  }
   globalThis.ratiolab = api; initTools(api); boot();
 }
 setup();

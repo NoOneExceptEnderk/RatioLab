@@ -49,9 +49,13 @@ The GitHub `Public website` workflow tests and uploads the composed `_site/` as 
 
 ## Maintained presentation assets
 
-Edit the two templates and `assets/` for presentation changes. The approved logo, screenshot, JavaScript and five canonical 3D examples are local assets. There are no analytics, remote fonts or embedded social widgets. Discord and GitHub links are configured in `social.json`.
+Edit the two templates and `assets/` for presentation changes. Logos, screenshots, scripts, fonts and the 3D gallery are local assets. The gallery uses Three.js; the font and library licenses ship beside those assets. There are no analytics, remote fonts or embedded social widgets. Discord and GitHub links are configured in `social.json`.
 
-A normal website build never regenerates geometry. Maintainers can explicitly run `python3 website/generate_showcase.py` from an application development environment to refresh the five canonical examples from `src/`. This is a separate operation that requires the generator's application-side dependencies and a stable source checkout. The ordinary site build copies the explicitly reviewed shared engine source into the browser archives without importing it or regenerating showcase geometry.
+A normal website build verifies each scene's identity, buffer length and SHA-256 without regenerating geometry. To refresh the gallery from a stable checkout with the native engine and NumPy available, run `python3 website/generate_gallery.py` from the repository root. This produces the 16 planetary combinations in `website/gallery.py` and one example each for cycloidal, worm, helical and strain wave drives. `generate_showcase.py` provides shared functions; running its older entry point directly would replace some files with incompatible scenes.
+
+The opening loads the selected geometry only. For the planetary family the same scene contains 2D contours and the ring pitch dimension. Without WebGL 2 the homepage displays those profiles or a static view of the other mechanisms. The editor itself still requires WebGL. The helical illustration includes bearing assemblies; the project opens the reference gear pair.
+
+`app/?model=planetary-24-18&rpm=97` opens a gallery project with the selected input speed (0–120 rpm). `app/?example=planetary` and `app/?example=cycloidal` open the original tutorial projects. The app reads only known same-origin presets, offers existing draft recovery and uses its normal project importer. Opening `app/` without these options retains the regular startup flow.
 
 ## Search metadata and discovery
 

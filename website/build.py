@@ -20,15 +20,14 @@ from releases import REPOSITORY, cache_document, fetch_latest, load_cache, valid
 from render_docs import DOCUMENTS, build_docs, render_template
 from seo import HOME_DESCRIPTION, HOME_TITLE, IMAGE_VERSION, directory_links, discovery_files, home_schema, metadata
 from social_links import load_social_channels, render_discord_ctas, render_social_links
+from gallery import GALLERY_ASSETS, GALLERY
 import webapp_build
 from webapp_build import HEADERS, MAX_FILE_SIZE, allowed_directories, compose_app, public_app_files, validate_bundle
 
 WEBSITE = Path(__file__).resolve().parent
 REPOSITORY_ROOT = WEBSITE.parent
 STATIC_ASSETS = ('ratiolab-icon.png', 'ratiolab-logo-dark.png', 'workspace.png', 'site.css', 'site.js',
-                 'docs-search.js', 'planetary.json', 'cycloidal.json', 'worm.json', 'parallel.json',
-                 'harmonic.json', 'worm.bin', 'harmonic.bin', 'os-download.js', 'mechanism.js',
-                 'planetary-guide.svg', 'cycloidal-guide.svg')
+                 'docs-search.js', 'planetary-guide.svg', 'cycloidal-guide.svg', *GALLERY_ASSETS)
 EXAMPLE_PROJECTS = ('planetary-browser-guide.config.json', 'cycloidal-browser-guide.config.json')
 
 
@@ -132,6 +131,14 @@ def validate_output(directory):
             or not p.is_file() and not p.is_dir() for p in directory.rglob('*')):
         raise ValueError('Output must contain exactly the public website allowlist')
     validate_bundle(directory / 'app')
+    for key in GALLERY:
+        scene = json.loads((directory / 'assets' / (key + '.json')).read_text(encoding='utf-8'))
+        data = (directory / 'assets' / (key + '.bin')).read_bytes()
+        info, buffer = scene['metadata'], scene['geometryBuffer']
+        if (info['id'] != key or info['family'] != key.split('-')[0] or
+                buffer['uri'] != key + '.bin' or buffer['byteLength'] != len(data) or
+                buffer['sha256'] != hashlib.sha256(data).hexdigest()):
+            raise ValueError('Gallery scene does not match its geometry: ' + key)
     if (directory / '_headers').read_text(encoding='utf-8') != HEADERS:
         raise ValueError('Website app cache and MIME headers differ from the reviewed configuration')
     if any(path.stat().st_size >= MAX_FILE_SIZE for path in directory.rglob('*') if path.is_file()):
@@ -186,7 +193,12 @@ def safe_output(output, repository_root, website_root):
 
 
 def build_home(output_root, release, *, web_version):
+    # The 18-tooth planets repeat every 120 degrees. Reuse one installed
+    # profile three times so the drawing also works offline without JS.
+    planetary = json.loads((output_root / 'assets/planetary-18-18.json').read_text(encoding='utf-8'))
+    sun, planet, _, _, ring = planetary['profiles']
     values = {**release.downloads, 'version': release.version, 'repository': REPOSITORY,
+              'study_sun': sun, 'study_planet': planet, 'study_ring': ring,
               'workspace_image': 'assets/workspace.png?v=' + IMAGE_VERSION,
               'release': release.url, 'issues': REPOSITORY + '/issues', 'license': REPOSITORY + '/blob/main/LICENSE'}
     escaped = {key: html.escape(value, quote=True) for key, value in values.items()}

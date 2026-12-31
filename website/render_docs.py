@@ -91,7 +91,10 @@ def rewrite_url(value: str, source: str, route: str, source_ref: str = "main") -
     parsed = urlsplit(value)
     path = unquote(parsed.path)
     if parsed.netloc == urlsplit(ORIGIN).netloc and parsed.scheme == 'https' and path in ('/app/', '/app/index.html'):
-        return urlunsplit(('', '', relative_url('app/index.html', route), parsed.query, parsed.fragment))
+        example = {'tutorials/planetary-gear-generator.md': 'planetary',
+                   'tutorials/cycloidal-drive-generator.md': 'cycloidal'}.get(source)
+        query = 'example=' + example if example and not parsed.query else parsed.query
+        return urlunsplit(('', '', relative_url('app/index.html', route), query, parsed.fragment))
     canonical_prefix = urlsplit(REPOSITORY).path + "/blob/"
     if parsed.netloc == "github.com" and path.startswith(canonical_prefix):
         suffix = path[len(canonical_prefix):]
